@@ -33,6 +33,8 @@ return [
     'purge_gave_up' => 'Gave up after :attempts attempt(s): :error',
     'purge_queue_failed' => 'A purge could not be queued for later: :error',
 
+    'listener_failed' => 'aCloudflare could not work out what to purge (:method): :error',
+
     'cli_purge_usage' => 'Give exactly one of --url=..., --doc=ID or --all.',
     'cli_doc_no_url' => 'No URL could be built for document :id.',
     'cli_nothing_purged' => 'Nothing was purged: no URL maps to a Cloudflare zone (see the event log).',

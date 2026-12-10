@@ -110,6 +110,14 @@ final class Config
         return max(1, (int) static::get('purge.max_attempts', 5));
     }
 
+    /** What a chunk/template/snippet/plugin/TV/module save does: purge (everything), ask (record for the manager), off. */
+    public static function layoutChange(): string
+    {
+        $mode = strtolower(trim((string) static::get('purge.layout_change', 'purge')));
+
+        return in_array($mode, ['purge', 'ask', 'off'], true) ? $mode : 'purge';
+    }
+
     public static function zonesFile(): string
     {
         $file = trim((string) static::get('zones.file', ''));

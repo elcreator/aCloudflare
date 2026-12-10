@@ -62,6 +62,9 @@ return [
         'max_batches' => 10,
         // Attempts (first send included) before a purge that keeps failing transiently gives up.
         'max_attempts' => 5,
+        // A chunk, template, snippet, plugin, TV or module save may change every page.
+        // purge: Purge Everything at once. ask: record it for the manager to confirm. off: nothing.
+        'layout_change' => 'purge',
     ],
 
     'mcp' => [

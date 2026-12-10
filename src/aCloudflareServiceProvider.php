@@ -5,6 +5,8 @@ namespace Elcreator\aCloudflare;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Console\PurgeCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
+use Elcreator\aCloudflare\Integrations\Integrations;
+use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\PurgeCollector;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\PurgeJob;
@@ -34,6 +36,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         // In register(): the task worker resolves jobs before any boot method has run.
         Jobs::register(Purger::JOB, PurgeJob::class);
         $this->app->singleton(PurgeCollector::class);
+        $this->app->singleton(DocumentEvents::class, static fn () => new DocumentEvents());
     }
 
     public function boot(): void
@@ -54,6 +57,8 @@ class aCloudflareServiceProvider extends ServiceProvider
         }
 
         $this->commands([PurgeCommand::class, StatusCommand::class]);
+
+        $this->registerListeners();
 
         $this->registerManagerModule();
     }
@@ -93,6 +98,22 @@ class aCloudflareServiceProvider extends ServiceProvider
         }
 
         $this->app->registerRoutingModule(self::MODULE_NAME, __DIR__ . '/Http/routes.php', self::MODULE_ICON);
+    }
+
+    /**
+     * On every request, not only the manager: the scheduled publish sync fires OnDocPublished on
+     * front-end requests too. Registration touches neither the DB nor files; that waits for an event.
+     */
+    protected function registerListeners(): void
+    {
+        try {
+            $events = $this->app->make('events');
+        } catch (\Throwable) {
+            return;
+        }
+
+        $this->app->make(DocumentEvents::class)->register($events);
+        Integrations::register($events);
     }
 
     protected function inBackend(): bool
