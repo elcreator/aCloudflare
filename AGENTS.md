@@ -40,6 +40,8 @@ src/Doctor/                  ZoneDoctor (zone settings vs recommendations, one-c
                              edge-cache), OriginCheck (local CMS/origin checks + edge fetch through a plain Guzzle client)
 src/Console/                 also DoctorCommand (cloudflare:doctor), RulesCommand (cloudflare:rules), PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
                              IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min)
+src/Analytics/               GraphQl (GraphQL Analytics fetch + acf_state store, edgeStats ranges), PathGroups (pure path ->
+                             home|listings|documents|assets|other), Widget (OnManagerWelcomeHome), WebAnalytics (RUM toggle), Format
 src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
                              Policy (never-block guard), IpActionJob (`ip_action`), ThreatListener (aAnalytics events),
                              Suggestions (acf_state `ip_suggestions`), Signals (soft `aanalytics.signals` accessor)
@@ -169,7 +171,7 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   constructor, no method throws). `isProxiedRequest` = `CF_PEER_ADDR` set or `REMOTE_ADDR` in the ranges (never a
   header alone); `visitorCountry` only when proxied, `XX` -> null; `htmlEdgeCached` reads acf_state
   `html_cache_rule` `{zones: {<zone id>: {active: bool}}}` (C08 must write it); `canBlock` uses
-  `TokenCheck::cached()` only; `edgeStats` null until analytics. `html_cache_rule` is written by `Rules\RuleSync`. Binding callers are automatic: `blockIp` obeys
+  `TokenCheck::cached()` only; `edgeStats` via `Analytics\GraphQl::range()` (see Analytics). `html_cache_rule` is written by `Rules\RuleSync`. Binding callers are automatic: `blockIp` obeys
   `security.auto_respond` (off -> stored as a suggestion, returns false; challenge -> block downgraded).
 - **IP actions** (`Edge\IpActions`): single addresses only (no CIDR), one `acf_ip_actions` row per zone
   (`zone_id`, migration 000004), row inserted before the POST and deleted if Cloudflare refuses (a duplicate rule is
@@ -225,6 +227,30 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   client (handler binding `aCloudflare.origin.handler`), never `Api\Client` (the token must not reach the site); DNS
   through a `$resolves` seam; stored in acf_state `network_check`. The page data (`Dashboard::doctor`) makes no API
   or network call; POST `/doctor/run` (`zone?`), `/doctor/fix` (`zone`, `key`), `/doctor/origin`, `/doctor/scan`.
+- **Analytics** (`Analytics\GraphQl`): one totals query per zone (`httpRequests1hGroups` for 24h + `httpRequests1dGroups`
+  for 30 days; 7d/30d summed locally) and one path query (`httpRequestsAdaptiveGroups`, 24h, top `analytics.path_rows`
+  path/cacheStatus pairs). Stored in acf_state `analytics` `{zones: {<id>: {fetched_at, error, denied, periods{24h,7d,30d},
+  hourly, daily, groups{error, rows, items}}}, refreshing_at}`; fresh for `analytics.cache_ttl`, a failure for a fifth
+  of it. Only the totals query sets `denied`: an auth refusal confirmed by TokenCheck's probe query (zone not
+  readable); a dataset refusal with a readable zone is an error. A path query refusal only empties the groups. A failed
+  fetch keeps the previous figures (only `fetched_at`/`error`/`denied` change). The manager
+  home and the module page read the store only; `refreshLater()` defers a refresh after the response (lock
+  `REFRESH_LOCK` s, needs a token). Cached = cacheStatus hit|stale|revalidated|updating. Dataset/field names UNVERIFIED.
+- **Dashboard widget** (`Analytics\Widget`, listener `evolution.OnManagerWelcomeHome`, registered in `registerListeners()`):
+  returns `serialize($p['widgets'] + $ours)` or null when hidden (never false: it stops the dispatch). Hidden without
+  `acloudflare`, without zones, when `analytics.widget` is off, when the cached token check says Analytics is false or the
+  last totals query was refused. Every value through `Widget::esc()` (= `escape_html_and_tags()`, core 3.5.8+, else
+  the same escaping); markup carries no brackets/braces/style/script (re-parsed by the manager).
+- **edgeStats**: `$host` -> its zone (unknown hosts get the default zone), null sums every mapped zone; <= 72 h hourly rows
+  (hours rounded out), else daily rows (UTC days). Answers cached in acf_state `analytics_ranges` (30 kept); on a miss
+  Cloudflare is asked only in console/manager (`IN_MANAGER_MODE`, `runningInConsole`) - else null. Shape: see docblock;
+  `page_views` (not `requests`) compares with human pageviews.
+- **Analytics tab** (`Dashboard::analytics`, no API call): totals, cache ratio by path group, daily bars with purge
+  annotations from `acf_purge_jobs` (done rows), human pageviews vs edge page views only when `aanalytics.signals` is
+  bound (`Signals::humanPageviews`), RUM per zone. POST `/analytics/refresh` (`zone?`), `/analytics/rum` (`zone`,
+  `enabled` 1/0). RUM (`Analytics\WebAnalytics`) is account-level (`accounts/<id>/rum/site_info`, account from
+  `GET zones/<id>`), not probed; an auth refusal is stored as `read_only` in acf_state `web_analytics`. "Keep one beacon"
+  shows when `Signals::vitalsSummary()` returns an array. Endpoints UNVERIFIED.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
   `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted, contentType, cacheable, template, pagetitle, content;

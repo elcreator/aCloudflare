@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Http\Controllers;
 
+use Elcreator\aCloudflare\Analytics\GraphQl;
 use Elcreator\aCloudflare\Manager\ActionException;
 use Elcreator\aCloudflare\Manager\Ui;
 use Illuminate\Http\Request;
@@ -21,6 +22,9 @@ final class PageController extends Controller
         } catch (ActionException) {
             return View::make('aCloudflare::denied')->render();
         }
+
+        // Stale figures are fetched after this response; the page shows what is stored.
+        GraphQl::make()->refreshLater();
 
         return View::make('aCloudflare::page', [
             'd' => $data,

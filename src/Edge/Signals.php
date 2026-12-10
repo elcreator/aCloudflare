@@ -65,6 +65,47 @@ final class Signals
         }
     }
 
+    /** Human pageviews aAnalytics counted in the range (null when it cannot say). */
+    public static function humanPageviews(\DateTimeInterface $from, \DateTimeInterface $to, ?string $host = null): ?int
+    {
+        $signals = self::get();
+
+        if ($signals === null || !method_exists($signals, 'humanPageviews')) {
+            return null;
+        }
+
+        try {
+            $count = $signals->humanPageviews($from, $to, $host);
+
+            return is_int($count) || (is_numeric($count) && (int) $count == $count) ? max(0, (int) $count) : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * aAnalytics' site-wide Core Web Vitals (p75 per metric), i.e. it runs its own beacon. Shape is
+     * aAnalytics'; only "an array or not" is relied on.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function vitalsSummary(): ?array
+    {
+        $signals = self::get();
+
+        if ($signals === null || !method_exists($signals, 'vitalsSummary')) {
+            return null;
+        }
+
+        try {
+            $summary = $signals->vitalsSummary(null);
+
+            return is_array($summary) && $summary !== [] ? $summary : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /** True when aAnalytics says the address is a verified good bot (read defensively). */
     public static function isVerifiedBot(string $ip): bool
     {

@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare;
 
+use Elcreator\aCloudflare\Analytics\Widget;
 use Elcreator\aCloudflare\Console\DoctorCommand;
 use Elcreator\aCloudflare\Console\ExpireCommand;
 use Elcreator\aCloudflare\Console\IpsCommand;
@@ -211,6 +212,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         $this->app->make(DocumentEvents::class)->register($events);
         Integrations::register($events);
         (new ThreatListener())->register($events);
+        (new Widget())->register($events);
     }
 
     protected function inBackend(): bool

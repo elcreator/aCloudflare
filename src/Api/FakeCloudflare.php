@@ -19,6 +19,8 @@ final class FakeCloudflare
 {
     public const ZONE_ID = '0123456789abcdef0123456789abcdef';
 
+    public const ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
+
     public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics'];
 
     /** @var list<array{method: string, path: string, body: mixed}> */
@@ -52,6 +54,9 @@ final class FakeCloudflare
         'rocket_loader' => 'off',
         'tiered_cache_smart_topology_enable' => 'off',
     ];
+
+    /** @var array<string, array<string, mixed>> site tag => Web Analytics site */
+    public array $rumSites = [];
 
     /** @var array<string, string> zone id => name */
     private array $zones;
@@ -97,9 +102,19 @@ final class FakeCloudflare
         if ($path === 'graphql') {
             $zone = (string) ($body['variables']['zone'] ?? '');
 
-            return $this->allows('analytics')
-                ? self::json(200, ['data' => ['viewer' => ['zones' => isset($this->zones[$zone]) ? [['zoneTag' => $zone]] : []]], 'errors' => null])
-                : self::json(200, ['data' => null, 'errors' => [['message' => 'not authorized for that account', 'extensions' => ['code' => 'authz']]]]);
+            if (!$this->allows('analytics')) {
+                return self::json(200, ['data' => null, 'errors' => [['message' => 'not authorized for that account', 'extensions' => ['code' => 'authz']]]]);
+            }
+
+            if (!isset($this->zones[$zone])) {
+                return self::json(200, ['data' => ['viewer' => ['zones' => []]], 'errors' => null]);
+            }
+
+            return self::json(200, ['data' => ['viewer' => ['zones' => [$this->analytics($zone, (string) ($body['query'] ?? ''), (array) ($body['variables'] ?? []))]]], 'errors' => null]);
+        }
+
+        if (preg_match('#^accounts/([^/]+)/rum/site_info(?:/(.*))?$#', $path, $rum)) {
+            return $this->rum($method, $rum[2] ?? '', $body);
         }
 
         if ($method === 'GET' && $path === 'zones') {
@@ -336,9 +351,98 @@ final class FakeCloudflare
     }
 
     /** @return array<string, mixed> */
+    /**
+     * GraphQL Analytics rows for the token probe and the analytics queries, generated from the
+     * dates asked so the demo shows a plausible month (deterministic, not real traffic).
+     *
+     * @param array<string, mixed> $variables
+     * @return array<string, mixed>
+     */
+    private function analytics(string $zone, string $query, array $variables): array
+    {
+        $answer = ['zoneTag' => $zone];
+        $sum = static function (int $seed, int $scale): array {
+            $requests = $scale * (800 + ($seed * 37) % 400);
+            $cached = (int) ($requests * (0.55 + (($seed * 13) % 30) / 100));
+
+            return ['sum' => [
+                'requests' => $requests,
+                'cachedRequests' => $cached,
+                'bytes' => $requests * 42000,
+                'cachedBytes' => $cached * 45000,
+                'threats' => ($seed * 7) % 5 * $scale,
+                'pageViews' => (int) ($requests * 0.3),
+            ]];
+        };
+        $hours = static function (string $since, string $until) use ($sum): array {
+            $rows = [];
+
+            for ($t = strtotime($since); $t < strtotime($until) && count($rows) < 100; $t += 3600) {
+                $rows[] = ['dimensions' => ['datetime' => gmdate('Y-m-d\\TH:i:s\\Z', $t)]] + $sum((int) gmdate('G', $t) + 1, 1);
+            }
+
+            return $rows;
+        };
+        $days = static function (string $from, string $to) use ($sum): array {
+            $rows = [];
+
+            for ($t = strtotime($from . ' 00:00:00 UTC'); $t <= strtotime($to . ' 00:00:00 UTC') && count($rows) < 400; $t += 86400) {
+                $rows[] = ['dimensions' => ['date' => gmdate('Y-m-d', $t)]] + $sum((int) gmdate('j', $t), 24);
+            }
+
+            return $rows;
+        };
+
+        if (str_contains($query, 'hours: httpRequests1hGroups')) {
+            $answer['hours'] = $hours((string) $variables['since'], (string) $variables['until']);
+            $answer['days'] = $days((string) $variables['dateFrom'], (string) $variables['dateTo']);
+        } elseif (str_contains($query, 'httpRequests1hGroups')) {
+            $answer['rows'] = $hours((string) $variables['since'], (string) $variables['until']);
+        } elseif (str_contains($query, 'httpRequests1dGroups')) {
+            $answer['rows'] = $days((string) $variables['dateFrom'], (string) $variables['dateTo']);
+        } elseif (str_contains($query, 'httpRequestsAdaptiveGroups')) {
+            $answer['paths'] = [];
+
+            foreach (['/' => [900, 100], '/blog' => [400, 150], '/blog/first-post' => [300, 60], '/about' => [120, 40], '/assets/site.css' => [2000, 20], '/assets/logo.webp' => [1500, 10], '/manager/' => [0, 30]] as $path => [$hit, $miss]) {
+                foreach (['hit' => $hit, 'miss' => $miss] as $status => $count) {
+                    if ($count > 0) {
+                        $answer['paths'][] = ['count' => $count, 'dimensions' => ['clientRequestPath' => $path, 'cacheStatus' => $status]];
+                    }
+                }
+            }
+        }
+
+        return $answer;
+    }
+
+    /** Web Analytics sites of the (single) account, kept in memory. */
+    private function rum(string $method, string $rest, mixed $body): HttpResponse
+    {
+        $body = is_array($body) ? $body : [];
+
+        if ($method === 'GET' && $rest === 'list') {
+            return self::ok(array_values($this->rumSites));
+        }
+
+        if ($method === 'POST' && $rest === '') {
+            $tag = substr(md5((string) ($body['zone_tag'] ?? '') . count($this->rumSites)), 0, 32);
+            $this->rumSites[$tag] = ['site_tag' => $tag, 'auto_install' => (bool) ($body['auto_install'] ?? false), 'ruleset' => ['zone_tag' => (string) ($body['zone_tag'] ?? ''), 'enabled' => true]];
+
+            return self::ok($this->rumSites[$tag]);
+        }
+
+        if ($method === 'PUT' && isset($this->rumSites[$rest])) {
+            $this->rumSites[$rest]['auto_install'] = (bool) ($body['auto_install'] ?? false);
+
+            return self::ok($this->rumSites[$rest]);
+        }
+
+        return self::error(404, 7000, 'No route for that URI');
+    }
+
     private function zone(string $id): array
     {
-        return ['id' => $id, 'name' => $this->zones[$id], 'status' => 'active', 'plan' => ['name' => 'Free Website']];
+        return ['id' => $id, 'name' => $this->zones[$id], 'status' => 'active', 'plan' => ['name' => 'Free Website'], 'account' => ['id' => self::ACCOUNT_ID, 'name' => 'Demo account']];
     }
 
     private function allows(string $permission): bool

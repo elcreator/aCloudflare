@@ -3,6 +3,7 @@
 namespace Elcreator\aCloudflare\Edge;
 
 use DateTimeInterface;
+use Elcreator\aCloudflare\Analytics\GraphQl;
 use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\EdgeEnvironment;
@@ -14,8 +15,9 @@ use Elcreator\aCloudflare\Zones\ZoneMap;
  * The `acloudflare.edge` binding, aCloudflare's side of the soft contract with aAnalytics (and
  * anyone else): callers check `app()->bound('acloudflare.edge')` and `contractVersion()`.
  *
- * Construction does no IO. No method throws. Only `blockIp` / `unblockIp` call Cloudflare; the
- * rest answer from the request and local state, so they are safe on a front-end request.
+ * Construction does no IO. No method throws. `blockIp` / `unblockIp` call Cloudflare; `edgeStats`
+ * does only on a cache miss in a console or manager request (else null); the rest answer from the
+ * request and local state, so they are safe on a front-end request.
  * A caller of the binding is automatic by definition: `blockIp` obeys `security.auto_respond`.
  */
 class EdgeService
@@ -35,6 +37,8 @@ class EdgeService
         private ?IpActions $actions = null,
         private ?ZoneMap $zones = null,
         private ?TokenCheck $tokenCheck = null,
+        private ?GraphQl $graphql = null,
+        private ?bool $live = null,
     ) {
     }
 
@@ -164,10 +168,59 @@ class EdgeService
         }
     }
 
-    /** Edge traffic figures; null until the analytics part exists. */
+    /**
+     * Edge traffic for a range from GraphQL Analytics: `{from, to, host, zones, requests,
+     * cached_requests, uncached_requests, bytes, cached_bytes, threats, page_views, cache_ratio,
+     * bandwidth_ratio, dataset hourly|daily, source}`. Figures are zone-wide (`$host` picks its
+     * zone; null sums every mapped zone). `page_views` is what compares with human pageviews:
+     * `requests` include assets. Ranges up to 72 h use hourly rows (rounded to hours), longer ones
+     * daily rows (whole UTC days). Null when unknown: no zone, a refusal, or a cache miss outside
+     * a console/manager request.
+     *
+     * @return array<string, mixed>|null
+     */
     public function edgeStats(DateTimeInterface $from, DateTimeInterface $to, ?string $host): ?array
     {
-        return null;
+        try {
+            if ($host === null || trim($host) === '') {
+                $zones = $this->zones()->zoneIds();
+                $host = null;
+            } else {
+                $zone = $this->zones()->zoneForHost($host);
+                $zones = $zone !== null ? [$zone] : [];
+            }
+
+            $stats = ($this->graphql ??= new GraphQl(null, $this->zones()))->range($from, $to, $zones, $this->live ?? self::backend());
+
+            if ($stats === null) {
+                return null;
+            }
+
+            return [
+                'from' => $from->format(DATE_ATOM),
+                'to' => $to->format(DATE_ATOM),
+                'host' => $host,
+                'zones' => $zones,
+            ] + $stats + ['source' => 'cloudflare'];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** A console or manager request: one that may wait on Cloudflare. */
+    private static function backend(): bool
+    {
+        if (defined('IN_MANAGER_MODE') && IN_MANAGER_MODE === true) {
+            return true;
+        }
+
+        try {
+            $app = \Illuminate\Container\Container::getInstance();
+
+            return method_exists($app, 'runningInConsole') && $app->runningInConsole();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** @return array<string, mixed> */

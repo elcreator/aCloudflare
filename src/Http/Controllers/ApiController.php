@@ -131,6 +131,18 @@ final class ApiController extends Controller
         return $this->mutate($request, fn () => ['templates' => $this->actions()->scanTemplates()]);
     }
 
+    /** Optional `zone` (id). Reads GraphQL Analytics now. */
+    public function refreshAnalytics(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->refreshAnalytics($this->zone($request)));
+    }
+
+    /** `zone` and `enabled` (1/0): Cloudflare Web Analytics automatic beacon. */
+    public function webAnalytics(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['rum' => $this->actions()->setWebAnalytics($this->zone($request), $request->input('enabled'))]);
+    }
+
     /** Raw: Actions validates it (a non-string is refused, not read as "every zone"). */
     private function zone(Request $request): mixed
     {

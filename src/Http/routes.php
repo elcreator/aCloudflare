@@ -26,3 +26,5 @@ Route::post('/doctor/run', [ApiController::class, 'runDoctor'])->name('aCloudfla
 Route::post('/doctor/fix', [ApiController::class, 'fixSetting'])->name('aCloudflare.doctor_fix');
 Route::post('/doctor/origin', [ApiController::class, 'checkOrigin'])->name('aCloudflare.doctor_origin');
 Route::post('/doctor/scan', [ApiController::class, 'scanTemplates'])->name('aCloudflare.doctor_scan');
+Route::post('/analytics/refresh', [ApiController::class, 'refreshAnalytics'])->name('aCloudflare.analytics_refresh');
+Route::post('/analytics/rum', [ApiController::class, 'webAnalytics'])->name('aCloudflare.analytics_rum');
