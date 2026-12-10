@@ -21,7 +21,10 @@ final class FakeCloudflare
 
     public const ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
 
-    public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics'];
+    public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics', 'single_redirect'];
+
+    /** Rule phases kept in {@see $phaseRulesets}, with the permission each needs. */
+    private const PHASES = ['http_request_firewall_custom' => 'waf', 'http_ratelimit' => 'waf', 'http_request_dynamic_redirect' => 'single_redirect'];
 
     /** @var list<array{method: string, path: string, body: mixed}> */
     public array $requests = [];
@@ -37,6 +40,12 @@ final class FakeCloudflare
 
     /** @var array<string, array<string, array{id: string, phase: string, rules: list<array<string, mixed>>}>> phase => zone id => entrypoint (WAF custom, rate limiting) */
     public array $phaseRulesets = [];
+
+    /**
+     * Rules a redirect phase entrypoint may hold (Single Redirects quota; null = no limit). Over
+     * it, a create is refused the way Cloudflare words it (wording UNVERIFIED).
+     */
+    public ?int $redirectLimit = null;
 
     /** @var array<string, array<string, mixed>> zone id => Bot Fight Mode / AI bots config (UNVERIFIED shape) */
     public array $botManagement = [];
@@ -147,7 +156,7 @@ final class FakeCloudflare
             str_starts_with($rest, 'rulesets/phases/http_request_cache_settings'),
             isset($this->cacheRulesets[$zone]) && str_starts_with($rest, 'rulesets/' . $this->cacheRulesets[$zone]['id'] . '/rules')
                 => $this->allows('cache_rules') ? $this->cacheRules($zone, $method, $rest, $body) : self::denied(),
-            ($phase = $this->wafPhase($zone, $rest)) !== null => $this->allows('waf') ? $this->wafRules($phase, $zone, $method, $rest, $body) : self::denied(),
+            ($phase = $this->wafPhase($zone, $rest)) !== null => $this->allows(self::PHASES[$phase]) ? $this->wafRules($phase, $zone, $method, $rest, $body) : self::denied(),
             $rest === 'bot_management' => $this->allows('zone_settings') ? $this->bots($zone, $method, $body) : self::denied(),
             $rest === 'settings' || str_starts_with($rest, 'settings/'), $rest === 'cache/tiered_cache_smart_topology_enable'
                 => $this->settings($zone, $method, $rest, $body),
@@ -282,10 +291,10 @@ final class FakeCloudflare
         return $answer;
     }
 
-    /** The WAF phase a path addresses: by phase name, or by the id of a stored entrypoint. */
+    /** The WAF or redirect phase a path addresses: by phase name, or by the id of a stored entrypoint. */
     private function wafPhase(string $zone, string $rest): ?string
     {
-        foreach (['http_request_firewall_custom', 'http_ratelimit'] as $phase) {
+        foreach (array_keys(self::PHASES) as $phase) {
             $id = $this->phaseRulesets[$phase][$zone]['id'] ?? null;
 
             if (str_starts_with($rest, 'rulesets/phases/' . $phase . '/') || ($id !== null && str_starts_with($rest, 'rulesets/' . $id . '/rules'))) {
@@ -299,6 +308,19 @@ final class FakeCloudflare
     private function wafRules(string $phase, string $zone, string $method, string $rest, mixed $body): HttpResponse
     {
         $ruleset = $this->phaseRulesets[$phase][$zone] ?? null;
+
+        if ($phase === 'http_request_dynamic_redirect' && $this->redirectLimit !== null) {
+            $after = match (true) {
+                $method === 'PUT' => count(is_array($body['rules'] ?? null) ? $body['rules'] : []),
+                $method === 'POST' => count($ruleset['rules'] ?? []) + 1,
+                default => 0,
+            };
+
+            if ($after > $this->redirectLimit) {
+                return self::error(400, 20217, 'exceeded maximum number of rules in the phase http_request_dynamic_redirect: ' . min($after, $this->redirectLimit + 1) . ' out of ' . $this->redirectLimit);
+            }
+        }
+
         $answer = self::rulesetCall($phase, $ruleset, $method, $rest, $body);
 
         if ($ruleset !== null) {

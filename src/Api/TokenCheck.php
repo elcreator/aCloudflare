@@ -35,6 +35,7 @@ final class TokenCheck
         'waf' => 'Zone WAF',
         'firewall_services' => 'Firewall Services',
         'analytics' => 'Analytics',
+        'single_redirect' => 'Single Redirect',
     ];
 
     /**
@@ -45,6 +46,7 @@ final class TokenCheck
         'cache_purge' => 400,
         'cache_rules' => 404,
         'waf' => 404,
+        'single_redirect' => 404,
     ];
 
     private const NOT_PROOF = [7000, 7003];
@@ -58,6 +60,7 @@ final class TokenCheck
         'waf' => ['waf'],
         'ip_actions' => ['firewall_services'],
         'analytics' => ['analytics'],
+        'redirects' => ['single_redirect'],
     ];
 
     private ?Client $client;
@@ -225,6 +228,7 @@ final class TokenCheck
                 'zone_settings' => $client->get('zones/' . $zone . '/settings/ssl', [], false),
                 'waf' => $client->get('zones/' . $zone . '/rulesets/phases/http_request_firewall_custom/entrypoint', [], false),
                 'firewall_services' => $client->get('zones/' . $zone . '/firewall/access_rules/rules', ['per_page' => 1], false),
+                'single_redirect' => $client->get('zones/' . $zone . '/rulesets/phases/http_request_dynamic_redirect/entrypoint', [], false),
                 'analytics' => null,
             };
 

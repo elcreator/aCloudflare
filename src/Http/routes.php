@@ -40,3 +40,9 @@ Route::post('/security/ip/place', [ApiController::class, 'placeIp'])->name('aClo
 Route::post('/security/ip/lift', [ApiController::class, 'liftIp'])->name('aCloudflare.security_ip_lift');
 Route::post('/security/suggestion/accept', [ApiController::class, 'acceptSuggestion'])->name('aCloudflare.security_suggestion_accept');
 Route::post('/security/suggestion/dismiss', [ApiController::class, 'dismissSuggestion'])->name('aCloudflare.security_suggestion_dismiss');
+Route::post('/redirects/save', [ApiController::class, 'saveRedirect'])->name('aCloudflare.redirects_save');
+Route::post('/redirects/delete', [ApiController::class, 'deleteRedirect'])->name('aCloudflare.redirects_delete');
+Route::post('/redirects/apply', [ApiController::class, 'applyRedirects'])->name('aCloudflare.redirects_apply');
+Route::post('/redirects/remove', [ApiController::class, 'removeRedirects'])->name('aCloudflare.redirects_remove');
+Route::post('/redirects/suggestion/accept', [ApiController::class, 'acceptRedirectSuggestion'])->name('aCloudflare.redirects_suggestion_accept');
+Route::post('/redirects/suggestion/dismiss', [ApiController::class, 'dismissRedirectSuggestion'])->name('aCloudflare.redirects_suggestion_dismiss');

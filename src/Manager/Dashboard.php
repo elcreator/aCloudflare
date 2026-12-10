@@ -15,6 +15,9 @@ use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Origin\Snippets;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Redirects\RedirectList;
+use Elcreator\aCloudflare\Redirects\RedirectSync;
+use Elcreator\aCloudflare\Redirects\NotFoundSuggestions;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Security\Panic;
@@ -62,6 +65,7 @@ final class Dashboard
             'analytics' => self::analytics($zones),
             'turnstile' => self::turnstile(new TurnstileKeys()),
             'security' => self::security($zones, Actions::may(Actions::MANAGE), $tokens),
+            'redirects' => self::redirects(new RedirectSync(null, $zones, null, $tokens), Actions::may(Actions::MANAGE)),
         ];
     }
 
@@ -133,6 +137,61 @@ final class Dashboard
                 'levels' => Panic::LEVELS,
             ],
             'toggles' => Toggles::report(),
+        ];
+    }
+
+    /**
+     * The Redirects tab from local data only (the package list, sSeo, weblinks, stored state) and
+     * aAnalytics' 404 report when its binding is there. No Cloudflare call.
+     *
+     * @return array<string, mixed>
+     */
+    public static function redirects(RedirectSync $sync, bool $mayManage): array
+    {
+        try {
+            $built = $sync->build();
+        } catch (\Throwable) {
+            $built = ['plans' => [], 'skipped' => [], 'sseo' => false];
+        }
+
+        $state = RedirectSync::state();
+        $zones = [];
+
+        foreach ($built['plans'] as $plan) {
+            $applied = $state[$plan['zone']] ?? null;
+            $zones[] = [
+                'zone' => $plan['zone'],
+                'items' => array_map(static fn ($i) => array_diff_key($i, ['rule' => true]), $plan['items']),
+                'over' => array_map(static fn ($i) => array_diff_key($i, ['rule' => true]), $plan['over']),
+                'rules' => $plan['rules'],
+                'limit' => $plan['limit'],
+                'foreign' => $plan['foreign'],
+                'applied_at' => is_array($applied) ? ($applied['applied_at'] ?? null) : null,
+                'live' => is_array($applied) ? (int) ($applied['live'] ?? 0) : 0,
+                'current' => is_array($applied) && ($applied['hash'] ?? null) === $plan['hash'],
+                'error' => is_array($applied) ? ($applied['error'] ?? null) : null,
+            ];
+        }
+
+        $suggestions = ['available' => false, 'items' => []];
+
+        try {
+            if (NotFoundSuggestions::available()) {
+                $suggestions = ['available' => true, 'items' => (new NotFoundSuggestions())->list()];
+            }
+        } catch (\Throwable) {
+        }
+
+        return [
+            'may_manage' => $mayManage,
+            'zones' => $zones,
+            'skipped' => $built['skipped'],
+            'sseo' => $built['sseo'],
+            'list' => RedirectList::all(),
+            'weblinks' => Config::redirectsWeblinks(),
+            'log_moves' => Config::redirectsLogMoves(),
+            'suggestions' => $suggestions,
+            'days' => Config::redirectsSuggestionDays(),
         ];
     }
 
