@@ -287,8 +287,13 @@ final class ZoneMap
         return preg_match('/^[a-f0-9]{32}$/', $zone) ? $zone : '';
     }
 
-    /** @return array{default: string, zones: array<string, string>} */
-    private function stored(): array
+    /**
+     * The map as written (explicit ids only, no inherited default), for an editor that must not
+     * pin the default into every site.
+     *
+     * @return array{default: string, zones: array<string, string>}
+     */
+    public function stored(): array
     {
         if ($this->stored !== null) {
             return $this->stored;

@@ -8,6 +8,7 @@ use Elcreator\aCloudflare\Console\PurgeCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
 use Elcreator\aCloudflare\Integrations\Integrations;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
+use Elcreator\aCloudflare\Mcp\Registration;
 use Elcreator\aCloudflare\Purge\PurgeCollector;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\PurgeJob;
@@ -66,6 +67,9 @@ class aCloudflareServiceProvider extends ServiceProvider
         $this->scheduleRangeRefresh();
 
         $this->registerListeners();
+
+        // Not gated on the backend: eMCP serves its tools from its own (non-manager) endpoint.
+        Registration::register($this->app);
 
         $this->registerManagerModule();
     }

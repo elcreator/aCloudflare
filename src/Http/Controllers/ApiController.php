@@ -1,0 +1,91 @@
+<?php
+
+namespace Elcreator\aCloudflare\Http\Controllers;
+
+use Elcreator\aCloudflare\Manager\ActionException;
+use Elcreator\aCloudflare\Support\Lang;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/**
+ * The page's JSON endpoints. The HTTP contract is described in AGENTS.md.
+ */
+final class ApiController extends Controller
+{
+    public function status(Request $request): JsonResponse
+    {
+        return $this->respond(fn () => $this->actions()->status());
+    }
+
+    /** `urls` (text or list) and optional `host`, or `document` (id). */
+    public function purge(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () use ($request) {
+            $document = $request->input('document');
+
+            if ($document !== null && $document !== '') {
+                return $this->actions()->purgeDocument($document);
+            }
+
+            return $this->actions()->purgeUrls($request->input('urls'), $this->host($request));
+        });
+    }
+
+    /** Needs `confirm` = true: a stray POST must not empty the whole edge cache. */
+    public function purgeEverything(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () use ($request) {
+            $actions = $this->actions();
+            $actions->authorize($actions::MANAGE);
+
+            if (!filter_var($request->input('confirm'), FILTER_VALIDATE_BOOLEAN)) {
+                throw ActionException::invalid(['confirm' => Lang::get('purge_everything_confirm')]);
+            }
+
+            return $actions->purgeEverything($this->host($request));
+        });
+    }
+
+    public function dismissLayout(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () {
+            $this->actions()->dismissLayoutPending();
+
+            return [];
+        });
+    }
+
+    public function saveToken(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['token' => $this->actions()->saveToken($request->input('token'))]);
+    }
+
+    public function checkToken(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['check' => $this->actions()->checkToken()]);
+    }
+
+    /** `zones` (site key => zone id) and `default`. */
+    public function saveZones(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => [
+            'entries' => $this->actions()->saveZones($request->input('zones', []), $request->input('default')),
+        ]);
+    }
+
+    public function realIp(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['site' => $this->actions()->setRealIp($request->input('enabled'))]);
+    }
+
+    private function host(Request $request): ?string
+    {
+        $host = $request->input('host');
+
+        if ($host !== null && !is_string($host)) {
+            throw ActionException::invalid(['host' => Lang::get('purge_host_invalid')]);
+        }
+
+        return $host === null || trim($host) === '' ? null : trim($host);
+    }
+}

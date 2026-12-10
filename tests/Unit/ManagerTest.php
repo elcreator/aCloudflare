@@ -1,0 +1,466 @@
+<?php
+
+use Elcreator\aCloudflare\Api\Client;
+use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Http\Controllers\ApiController;
+use Elcreator\aCloudflare\Http\Controllers\PageController;
+use Elcreator\aCloudflare\Listeners\DocumentEvents;
+use Elcreator\aCloudflare\Manager\Ui;
+use Elcreator\aCloudflare\Purge\Purger;
+use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Support\EdgeSettings;
+use Elcreator\aCloudflare\Support\State;
+use Elcreator\aCloudflare\Support\TokenStore;
+use Elcreator\aCloudflare\Zones\ZoneMap;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/**
+ * The module page and its JSON endpoints, called as the router would after the `mgr`
+ * middleware: permissions from `evo()->hasPermission()`, the CSRF token from the session.
+ */
+
+const ACF_CSRF = 'csrf-test-token-0123456789';
+const ACF_ZONE = '11111111111111111111111111111111';
+const ACF_TOKEN = 'cf-secret-token-ABCDEFGHIJKLMNOP';
+
+/** A Blade view factory reading the package's views, compiled into a temp dir. */
+function acfViews(AcfTestApp $app): void
+{
+    $files = new Illuminate\Filesystem\Filesystem();
+    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, acfTempDir());
+    $resolver = new Illuminate\View\Engines\EngineResolver();
+    $resolver->register('blade', static fn () => new Illuminate\View\Engines\CompilerEngine($compiler, $files));
+    $resolver->register('php', static fn () => new Illuminate\View\Engines\PhpEngine($files));
+    $factory = new Illuminate\View\Factory($resolver, new Illuminate\View\FileViewFinder($files, []), $app->make('events'));
+    $factory->setContainer($app);
+    $factory->addNamespace('aCloudflare', dirname(__DIR__, 2) . '/views');
+    $app->instance('view', $factory);
+    $app->instance(Illuminate\Contracts\View\Factory::class, $factory);
+}
+
+function acfPost(string $path, array $data = [], ?string $csrf = ACF_CSRF): Request
+{
+    $server = $csrf !== null ? ['HTTP_X_CSRF_TOKEN' => $csrf] : [];
+
+    return Request::create('https://site.test/manager/modules/abc/' . $path, 'POST', $data, [], [], $server);
+}
+
+function acfJson(JsonResponse $response): array
+{
+    return json_decode((string) $response->getContent(), true);
+}
+
+beforeEach(function () {
+    $this->app = acfReset();
+    $this->dir = acfTempDir();
+    EdgeSettings::useDir($this->dir . '/edge');
+    Ui::$evoUi = null;
+    $_SESSION = ['_token' => ACF_CSRF];
+    AcfTestCore::$permissions = ['acloudflare', 'acloudflare_manage'];
+
+    $this->tokenFile = $this->dir . '/secret/token';
+    $this->tokens = new TokenStore($this->dir . '/none.env', $this->tokenFile, $this->dir . '/www', $this->dir . '/www/core/', static fn () => null);
+    $this->zones = new ZoneMap($this->dir . '/zones.php', [['key' => 'example.com', 'hosts' => ['example.com']]]);
+    $this->zones->save([], ACF_ZONE);
+    $this->app->instance(TokenStore::class, $this->tokens);
+    $this->app->instance(ZoneMap::class, $this->zones);
+
+    $this->bindPurger = function (array $responses, ?array &$history = null): void {
+        $client = new Client('tok-test', acfMockHandler($responses, $history));
+        $this->app->instance(Purger::class, new Purger($this->zones, $client, new UrlBuilder('https://example.com/')));
+    };
+});
+
+afterEach(function () {
+    EdgeSettings::useDir(null);
+    Ui::$evoUi = null;
+    $_SESSION = [];
+});
+
+// ---------------------------------------------------------------- permissions and CSRF
+
+it('shows the denied page without the acloudflare permission', function () {
+    acfViews($this->app);
+    AcfTestCore::$permissions = [];
+
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    expect($html)->toContain('denied')->not->toContain('data-acf-tab');
+});
+
+it('refuses the status endpoint without the acloudflare permission', function () {
+    AcfTestCore::$permissions = [];
+
+    $response = (new ApiController())->status(Request::create('/status'));
+
+    expect($response->getStatusCode())->toBe(403)
+        ->and(acfJson($response))->toMatchArray(['ok' => false, 'error' => 'forbidden']);
+});
+
+it('refuses every change to a manager who may only look', function () {
+    AcfTestCore::$permissions = ['acloudflare'];
+    $controller = new ApiController();
+
+    $calls = [
+        fn () => $controller->purge(acfPost('purge', ['urls' => '/a'])),
+        fn () => $controller->purge(acfPost('purge', ['document' => 3])),
+        fn () => $controller->purgeEverything(acfPost('purge-everything', ['confirm' => '1'])),
+        fn () => $controller->purgeEverything(acfPost('purge-everything')),
+        fn () => $controller->saveToken(acfPost('token', ['token' => ACF_TOKEN])),
+        fn () => $controller->checkToken(acfPost('token/check')),
+        fn () => $controller->saveZones(acfPost('zones', ['zones' => ['example.com' => ACF_ZONE]])),
+        fn () => $controller->realIp(acfPost('realip', ['enabled' => '1'])),
+        fn () => $controller->dismissLayout(acfPost('layout/dismiss')),
+    ];
+
+    foreach ($calls as $call) {
+        expect($call()->getStatusCode())->toBe(403);
+    }
+
+    expect(is_file($this->tokenFile))->toBeFalse()
+        ->and(EdgeSettings::enabled())->toBeFalse();
+});
+
+it('refuses a change without the CSRF token, with a wrong one, or when the session has none', function () {
+    ($this->bindPurger)([acfCfOk([])], $history);
+    $controller = new ApiController();
+
+    $missing = $controller->purge(acfPost('purge', ['urls' => '/a'], null));
+    $wrong = $controller->purge(acfPost('purge', ['urls' => '/a'], 'nope'));
+    $array = $controller->purge(acfPost('purge', ['urls' => '/a', '_token' => [ACF_CSRF]], null));
+    $_SESSION = [];
+    $noSession = $controller->purge(acfPost('purge', ['urls' => '/a'], ''));
+
+    foreach ([$missing, $wrong, $array, $noSession] as $response) {
+        expect($response->getStatusCode())->toBe(419)
+            ->and(acfJson($response)['error'])->toBe('csrf');
+    }
+
+    expect($history)->toBe([]);
+});
+
+it('accepts the token as a _token field too', function () {
+    ($this->bindPurger)([acfCfOk([])]);
+
+    $response = (new ApiController())->purge(acfPost('purge', ['urls' => '/a', '_token' => ACF_CSRF], null));
+
+    expect($response->getStatusCode())->toBe(200);
+});
+
+// ---------------------------------------------------------------- page
+
+it('renders the page without evo-ui, with the masked token and no secret', function () {
+    acfViews($this->app);
+    Ui::$evoUi = false;
+    $this->tokens->save(ACF_TOKEN);
+    State::put(DocumentEvents::STATE_LAYOUT_PENDING, [['event' => 'OnChunkFormSave', 'id' => 1, 'at' => 1]]);
+    Illuminate\Database\Capsule\Manager::table('acf_purge_jobs')->insert([
+        'host' => 'example.com', 'reason' => 'save', 'urls' => json_encode(['https://example.com/<b>x</b>']),
+        'everything' => 1, 'status' => 'done', 'attempts' => 1, 'cf_error' => 'Escalated to Purge Everything: limit', 'zone_id' => ACF_ZONE,
+    ]);
+
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    expect($html)->toContain('data-base-url="/manager/modules/abc"')
+        ->toContain('data-csrf="' . ACF_CSRF . '"')
+        ->toContain(TokenStore::mask(ACF_TOKEN))
+        ->not->toContain(ACF_TOKEN)
+        ->not->toContain('evo::partials')
+        ->toContain('data-acf-form="purge"')
+        ->toContain('data-acf-form="token"')
+        ->toContain('data-acf-everything>')
+        ->toContain('data-acf-panel="doctor"')
+        ->toContain('Templates or chunks changed 1 time(s)')
+        ->toContain('Escalated to Purge Everything: limit')
+        ->toContain('&lt;b&gt;x&lt;/b&gt;')
+        ->not->toContain('<b>x</b>')
+        ->toContain(ACF_ZONE);
+});
+
+it('shows a read-only page to a manager who may only look', function () {
+    acfViews($this->app);
+    AcfTestCore::$permissions = ['acloudflare'];
+
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    expect($html)->not->toContain('data-acf-form="purge"')
+        ->not->toContain('data-acf-form="token"')
+        ->not->toContain('data-acf-everything>')
+        ->not->toContain('name="zones[')
+        ->toContain('data-acf-realip');
+});
+
+it('warns that a token in .env shadows a saved one, and hides the form without a token file', function () {
+    acfViews($this->app);
+    $env = new TokenStore($this->dir . '/none.env', '', $this->dir . '/www', $this->dir . '/www/core/', static fn () => ACF_TOKEN);
+    $this->app->instance(TokenStore::class, $env);
+
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    expect($html)->toContain('It wins over the token file')
+        ->toContain('No token file is configured')
+        ->not->toContain('data-acf-form="token"')
+        ->not->toContain(ACF_TOKEN);
+});
+
+// ---------------------------------------------------------------- status
+
+it('reports the dashboard without calling Cloudflare', function () {
+    ($this->bindPurger)([]);
+    $this->tokens->save(ACF_TOKEN);
+
+    $response = (new ApiController())->status(Request::create('/status'));
+    $body = acfJson($response);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body['ok'])->toBeTrue()
+        ->and($body['token'])->toMatchArray(['configured' => true, 'source' => 'file', 'masked' => TokenStore::mask(ACF_TOKEN), 'shadowed' => false])
+        ->and($body['check'])->toBeNull()
+        ->and($body['zones']['default'])->toBe(ACF_ZONE)
+        ->and($body['may_manage'])->toBeTrue()
+        ->and((string) $response->getContent())->not->toContain(ACF_TOKEN);
+});
+
+// ---------------------------------------------------------------- purge
+
+it('purges URLs and paths now, ignoring the merge window', function () {
+    config(['cms.settings.aCloudflare.purge' => ['window' => 600]]);
+    ($this->bindPurger)([acfCfOk([]), acfCfOk([])], $history);
+    $controller = new ApiController();
+
+    $controller->purge(acfPost('purge', ['urls' => '/a']));
+    $response = $controller->purge(acfPost('purge', ['urls' => "https://example.com/b\n/c\n\n/c "]));
+    $body = acfJson($response);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body['failed'])->toBe(0)
+        ->and($body['outcomes'][0])->toMatchArray(['status' => 'done', 'urls' => 2, 'reason' => 'manager'])
+        ->and($history)->toHaveCount(2)
+        ->and(json_decode((string) $history[1]->getBody(), true))->toBe(['files' => ['https://example.com/b', 'https://example.com/c']]);
+});
+
+it('validates the URLs and the host', function () {
+    ($this->bindPurger)([], $history);
+    $controller = new ApiController();
+
+    $cases = [
+        ['urls' => ''],
+        ['urls' => "  \n "],
+        ['urls' => 'javascript:alert(1)'],
+        ['urls' => 'example.com/page'],
+        ['urls' => ['/a', ['nested']]],
+        ['urls' => implode("\n", array_map(static fn ($i) => '/p' . $i, range(1, 501)))],
+        ['urls' => '/a', 'host' => 'bad host!'],
+        ['urls' => '/a', 'host' => ['x']],
+        ['document' => 'abc'],
+        ['document' => '-4'],
+    ];
+
+    foreach ($cases as $data) {
+        $response = $controller->purge(acfPost('purge', $data));
+
+        expect($response->getStatusCode())->toBe(422)
+            ->and(acfJson($response)['error'])->toBe('invalid')
+            ->and(acfJson($response)['errors'])->toBeArray();
+    }
+
+    expect($history)->toBe([]);
+});
+
+it('purges a document by its URL', function () {
+    AcfTestCore::$urls[7] = 'https://example.com/news/';
+    ($this->bindPurger)([acfCfOk([])], $history);
+
+    $response = (new ApiController())->purge(acfPost('purge', ['document' => '7']));
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and(json_decode((string) $history[0]->getBody(), true))->toBe(['files' => ['https://example.com/news/']]);
+});
+
+it('says so when a document has no URL', function () {
+    ($this->bindPurger)([]);
+
+    $response = (new ApiController())->purge(acfPost('purge', ['document' => 99]));
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(acfJson($response)['errors'])->toHaveKey('document');
+});
+
+it('refuses a purge that reaches no zone at all', function () {
+    $this->zones->save([], '');
+    ($this->bindPurger)([], $history);
+
+    $response = (new ApiController())->purge(acfPost('purge', ['urls' => '/a']));
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(acfJson($response)['error'])->toBe('nothing')
+        ->and($history)->toBe([]);
+});
+
+it('reports a purge Cloudflare refused as failed', function () {
+    ($this->bindPurger)([acfCfError(403, 10000, 'Authentication error')]);
+
+    $body = acfJson((new ApiController())->purge(acfPost('purge', ['urls' => '/a'])));
+
+    expect($body['ok'])->toBeTrue()
+        ->and($body['failed'])->toBe(1)
+        ->and($body['outcomes'][0]['status'])->toBe('failed');
+});
+
+it('purges everything only when confirmed, and clears the layout prompt', function () {
+    ($this->bindPurger)([acfCfOk([])], $history);
+    State::put(DocumentEvents::STATE_LAYOUT_PENDING, [['event' => 'OnTempFormSave', 'id' => 2, 'at' => 1]]);
+    $controller = new ApiController();
+
+    $unconfirmed = $controller->purgeEverything(acfPost('purge-everything'));
+    $response = $controller->purgeEverything(acfPost('purge-everything', ['confirm' => '1']));
+
+    expect($unconfirmed->getStatusCode())->toBe(422)
+        ->and($response->getStatusCode())->toBe(200)
+        ->and(acfJson($response)['outcomes'][0]['everything'])->toBeTrue()
+        ->and($history)->toHaveCount(1)
+        ->and(json_decode((string) $history[0]->getBody(), true))->toBe(['purge_everything' => true])
+        ->and(State::get(DocumentEvents::STATE_LAYOUT_PENDING))->toBeNull();
+});
+
+it('dismisses the layout prompt without purging', function () {
+    State::put(DocumentEvents::STATE_LAYOUT_PENDING, [['event' => 'OnTempFormSave', 'id' => 2, 'at' => 1]]);
+
+    $response = (new ApiController())->dismissLayout(acfPost('layout/dismiss'));
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and(State::get(DocumentEvents::STATE_LAYOUT_PENDING))->toBeNull();
+});
+
+// ---------------------------------------------------------------- token
+
+it('saves the token to the token file, answering only its masked form', function () {
+    State::put(TokenCheck::STATE_KEY, ['fingerprint' => 'x', 'checked_at' => time()]);
+
+    $response = (new ApiController())->saveToken(acfPost('token', ['token' => ' ' . ACF_TOKEN . ' ']));
+    $body = acfJson($response);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body['token'])->toMatchArray(['configured' => true, 'source' => 'file', 'masked' => TokenStore::mask(ACF_TOKEN)])
+        ->and((string) $response->getContent())->not->toContain(ACF_TOKEN)
+        ->and(trim((string) file_get_contents($this->tokenFile)))->toBe(ACF_TOKEN)
+        ->and(State::get(TokenCheck::STATE_KEY))->toBeNull()
+        ->and(json_encode(AcfTestCore::$events))->not->toContain(ACF_TOKEN);
+
+    if (PHP_OS_FAMILY !== 'Windows') {
+        expect(fileperms($this->tokenFile) & 0777)->toBe(0600);
+    }
+});
+
+it('refuses a malformed token or a missing token file, without echoing the token', function () {
+    $controller = new ApiController();
+
+    $array = $controller->saveToken(acfPost('token', ['token' => ['x']]));
+    $spaces = $controller->saveToken(acfPost('token', ['token' => 'two words']));
+
+    $this->app->instance(TokenStore::class, new TokenStore($this->dir . '/none.env', '', $this->dir . '/www', $this->dir . '/www/core/', static fn () => null));
+    $unset = $controller->saveToken(acfPost('token', ['token' => ACF_TOKEN]));
+
+    foreach ([$array, $spaces, $unset] as $response) {
+        expect($response->getStatusCode())->toBe(422)
+            ->and(acfJson($response)['errors'])->toHaveKey('token')
+            ->and((string) $response->getContent())->not->toContain(ACF_TOKEN);
+    }
+
+    expect(is_file($this->tokenFile))->toBeFalse();
+});
+
+it('checks the token on demand', function () {
+    config(['cms.settings.aCloudflare.api' => ['fake_api' => true]]);
+
+    $response = (new ApiController())->checkToken(acfPost('token/check'));
+    $body = acfJson($response);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body['check'])->toHaveKeys(['ok', 'status', 'features', 'permissions', 'checked_at'])
+        ->and($body['check'])->not->toHaveKey('fingerprint');
+});
+
+// ---------------------------------------------------------------- zones and real IP
+
+it('saves the zone map, keeping the default when it is not posted', function () {
+    $zone = str_repeat('ab', 16);
+
+    $response = (new ApiController())->saveZones(acfPost('zones', ['zones' => ['example.com' => strtoupper($zone)]]));
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and(acfJson($response)['entries'][0]['zone_id'])->toBe($zone);
+
+    $fresh = new ZoneMap($this->zones->file(), [['key' => 'example.com', 'hosts' => ['example.com']]]);
+
+    expect($fresh->zoneForKey('example.com'))->toBe($zone)
+        ->and($fresh->zoneForHost(''))->toBe(ACF_ZONE);
+});
+
+it('lets a site inherit the default: the form posts an empty id, and a new default applies to it', function () {
+    acfViews($this->app);
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+    $new = str_repeat('cd', 16);
+
+    $response = (new ApiController())->saveZones(acfPost('zones', ['zones' => ['example.com' => ''], 'default' => $new]));
+    $fresh = new ZoneMap($this->zones->file(), [['key' => 'example.com', 'hosts' => ['example.com']]]);
+
+    expect($html)->toContain('name="zones[example.com]" value=""')
+        ->and($html)->toContain('placeholder="' . ACF_ZONE . ' (default)"')
+        ->and($response->getStatusCode())->toBe(200)
+        ->and(acfJson($response)['entries'][0])->toMatchArray(['zone_id' => $new, 'explicit' => ''])
+        ->and($fresh->stored()['zones'])->toBe([])
+        ->and($fresh->zoneForKey('example.com'))->toBe($new);
+});
+
+it('keeps hand-written host keys the page does not list', function () {
+    $extra = str_repeat('ef', 16);
+    $this->zones->save(['cdn.example.com' => $extra], ACF_ZONE);
+
+    (new ApiController())->saveZones(acfPost('zones', ['zones' => ['example.com' => ACF_ZONE]]));
+    $fresh = new ZoneMap($this->zones->file(), [['key' => 'example.com', 'hosts' => ['example.com']]]);
+
+    expect($fresh->stored()['zones'])->toBe(['cdn.example.com' => $extra, 'example.com' => ACF_ZONE]);
+});
+
+it('validates zone ids and site keys', function () {
+    $controller = new ApiController();
+
+    $badId = $controller->saveZones(acfPost('zones', ['zones' => ['example.com' => 'not-a-zone']]));
+    $unknown = $controller->saveZones(acfPost('zones', ['zones' => ['evil.org' => ACF_ZONE]]));
+    $badDefault = $controller->saveZones(acfPost('zones', ['zones' => [], 'default' => ['x']]));
+
+    foreach ([$badId, $unknown, $badDefault] as $response) {
+        expect($response->getStatusCode())->toBe(422);
+    }
+
+    expect((new ZoneMap($this->zones->file(), [['key' => 'example.com', 'hosts' => ['example.com']]]))->zoneForKey('example.com'))->toBe(ACF_ZONE);
+});
+
+it('turns the real IP override on and off', function () {
+    $controller = new ApiController();
+
+    $on = $controller->realIp(acfPost('realip', ['enabled' => '1']));
+    $enabledAfterOn = EdgeSettings::enabled();
+    $off = $controller->realIp(acfPost('realip', ['enabled' => '0']));
+
+    expect($on->getStatusCode())->toBe(200)
+        ->and(acfJson($on)['site']['enabled'])->toBeTrue()
+        ->and($enabledAfterOn)->toBeTrue()
+        ->and(acfJson($off)['site']['enabled'])->toBeFalse()
+        ->and(EdgeSettings::enabled())->toBeFalse();
+});
+
+// ---------------------------------------------------------------- lang
+
+it('has every dynamic page key in English', function () {
+    $english = require dirname(__DIR__, 2) . '/lang/en/global.php';
+    $keys = [
+        ...array_map(static fn ($t) => 'tab_' . $t, ['overview', 'rules', 'doctor', 'security', 'analytics']),
+        ...array_map(static fn ($f) => 'feature_' . $f, array_keys(TokenCheck::FEATURES)),
+        'state_yes', 'state_no', 'state_unknown',
+    ];
+
+    expect(array_values(array_diff($keys, array_keys($english))))->toBe([]);
+});
