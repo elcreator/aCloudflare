@@ -29,3 +29,14 @@ Route::post('/doctor/scan', [ApiController::class, 'scanTemplates'])->name('aClo
 Route::post('/analytics/refresh', [ApiController::class, 'refreshAnalytics'])->name('aCloudflare.analytics_refresh');
 Route::post('/turnstile/keys', [ApiController::class, 'saveTurnstileKeys'])->name('aCloudflare.turnstile_keys');
 Route::post('/analytics/rum', [ApiController::class, 'webAnalytics'])->name('aCloudflare.analytics_rum');
+Route::post('/security/waf', [ApiController::class, 'saveWaf'])->name('aCloudflare.security_waf');
+Route::post('/security/waf/apply', [ApiController::class, 'applyWaf'])->name('aCloudflare.security_waf_apply');
+Route::post('/security/waf/remove', [ApiController::class, 'removeWaf'])->name('aCloudflare.security_waf_remove');
+Route::post('/security/panic', [ApiController::class, 'underAttack'])->name('aCloudflare.security_panic');
+Route::post('/security/calm', [ApiController::class, 'calm'])->name('aCloudflare.security_calm');
+Route::post('/security/toggles/read', [ApiController::class, 'readToggles'])->name('aCloudflare.security_toggles_read');
+Route::post('/security/toggle', [ApiController::class, 'setToggle'])->name('aCloudflare.security_toggle');
+Route::post('/security/ip/place', [ApiController::class, 'placeIp'])->name('aCloudflare.security_ip_place');
+Route::post('/security/ip/lift', [ApiController::class, 'liftIp'])->name('aCloudflare.security_ip_lift');
+Route::post('/security/suggestion/accept', [ApiController::class, 'acceptSuggestion'])->name('aCloudflare.security_suggestion_accept');
+Route::post('/security/suggestion/dismiss', [ApiController::class, 'dismissSuggestion'])->name('aCloudflare.security_suggestion_dismiss');

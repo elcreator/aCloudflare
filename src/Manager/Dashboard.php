@@ -8,13 +8,18 @@ use Elcreator\aCloudflare\Analytics\WebAnalytics;
 use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Doctor\OriginCheck;
 use Elcreator\aCloudflare\Doctor\ZoneDoctor;
+use Elcreator\aCloudflare\Edge\IpActions;
 use Elcreator\aCloudflare\Edge\Signals;
+use Elcreator\aCloudflare\Edge\Suggestions;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\RuleSync;
+use Elcreator\aCloudflare\Security\Panic;
+use Elcreator\aCloudflare\Security\Toggles;
 use Elcreator\aCloudflare\Security\Turnstile;
+use Elcreator\aCloudflare\Security\WafTemplates;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
@@ -55,7 +60,113 @@ final class Dashboard
             'doctor' => self::doctor(Actions::may(Actions::MANAGE)),
             'analytics' => self::analytics($zones),
             'turnstile' => self::turnstile(new TurnstileKeys()),
+            'security' => self::security($zones, Actions::may(Actions::MANAGE), $tokens),
         ];
+    }
+
+    /**
+     * The Security tab from local state only: suggestions, active IP rules with their expiry, the
+     * WAF templates (settings, preview, what was applied), the panic and the switch snapshot.
+     *
+     * @return array<string, mixed>
+     */
+    public static function security(ZoneMap $zones, bool $mayManage, ?TokenStore $tokens = null): array
+    {
+        $settings = WafTemplates::settings();
+
+        try {
+            $plans = (new WafTemplates(null, $zones, null, $tokens))->preview();
+        } catch (\Throwable) {
+            $plans = [];
+        }
+
+        $applied = WafTemplates::state();
+        $waf = [];
+
+        foreach ($plans as $plan) {
+            $state = $applied[$plan['zone']] ?? null;
+            $waf[] = $plan + [
+                'applied_at' => is_array($state) ? ($state['applied_at'] ?? null) : null,
+                'current' => is_array($state) && ($state['hash'] ?? null) === $plan['hash'],
+                'error' => is_array($state) ? ($state['error'] ?? null) : null,
+                'foreign_ratelimit' => is_array($state) ? (int) ($state['foreign_ratelimit'] ?? 0) : 0,
+                'live' => is_array($state) && ($state['refs'] ?? []) !== [],
+            ];
+        }
+
+        $panic = [];
+
+        foreach (Panic::state() as $id => $entry) {
+            $panic[] = [
+                'zone' => (string) $id,
+                'level' => (string) $entry['level'],
+                'previous' => (string) $entry['previous'],
+                'until' => date('Y-m-d H:i', (int) ($entry['until'] ?? 0)),
+                'by' => (string) ($entry['by'] ?? ''),
+                'error' => $entry['error'] ?? null,
+            ];
+        }
+
+        try {
+            $suggestions = Suggestions::list();
+        } catch (\Throwable) {
+            $suggestions = [];
+        }
+
+        return [
+            'may_manage' => $mayManage,
+            'auto_respond' => Config::autoRespond(),
+            'suggestions' => $suggestions,
+            'ip_actions' => self::ipActions(),
+            'waf' => [
+                'settings' => $settings,
+                'zones' => $waf,
+                'covers_visitor' => WafTemplates::coversVisitor($settings, $_SERVER),
+                'probes' => WafTemplates::PROBES,
+                'login_rate' => Config::loginRate(),
+            ],
+            'panic' => [
+                'zones' => $panic,
+                'hours' => Config::panicHours(),
+                'max_hours' => Config::panicMaxHours(),
+                'levels' => Panic::LEVELS,
+            ],
+            'toggles' => Toggles::report(),
+        ];
+    }
+
+    /**
+     * Active IP rules (not lifted), one row per address with its zones, newest first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function ipActions(int $limit = 200): array
+    {
+        try {
+            $rows = DB::table(IpActions::TABLE)->whereNull('lifted_at')->orderByDesc('id')->limit($limit)->get();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $out = [];
+
+        foreach ($rows as $row) {
+            $ip = (string) $row->ip;
+            $out[$ip] ??= [
+                'ip' => $ip,
+                'mode' => (string) $row->mode,
+                'source' => (string) $row->source,
+                'note' => (string) ($row->note ?? ''),
+                'created_at' => (string) $row->created_at,
+                'expires_at' => $row->expires_at !== null ? (string) $row->expires_at : null,
+                'zones' => [],
+                'pending' => false,
+            ];
+            $out[$ip]['zones'][] = (string) ($row->zone_id ?? '');
+            $out[$ip]['pending'] = $out[$ip]['pending'] || $row->cf_rule_id === null;
+        }
+
+        return array_values($out);
     }
 
     /**

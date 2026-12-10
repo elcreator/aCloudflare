@@ -21,7 +21,7 @@ src/Http/Controllers/        Controller (CSRF + JSON envelope), PageController (
 src/Manager/                 Actions (every page/agent action behind its permission), Dashboard (page data, no API
                              call), ActionException (refusal + HTTP status), Ui (evo-ui detection, `$evoUi` test seam)
 src/Mcp/                     Operations (plain, tested), Registration (soft eMCP registration), ToolProvider,
-                             CloudflareTool + Tools/ (StatusTool, PurgeTool, RulesSyncTool): only eMCP ever loads these
+                             CloudflareTool + Tools/ (StatusTool, PurgeTool, RulesSyncTool, UnderAttackTool): only eMCP ever loads these
 src/Queue/                   Dispatcher, Queue, SystemQueue (CMS task queue), STaskQueue (sTask), Job, Jobs
 src/Console/JobHandler       the `acloudflare.job` system task handler (file-guarded on the core interface)
 src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask exists)
@@ -35,11 +35,13 @@ src/Purge/                   PurgeCollector (request singleton), Purger (send + 
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
 src/Rules/                   BypassRegistry (exclusions from every source), Adapters (soft package table),
-                             CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`)
+                             CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`),
+                             PhaseRules (own-rules writer for any ruleset phase: cache, WAF custom, rate limiting)
 src/Doctor/                  ZoneDoctor (zone settings vs recommendations, one-click fix), TemplateScan (documents not to
                              edge-cache), OriginCheck (local CMS/origin checks + edge fetch through a plain Guzzle client)
 src/Console/                 also DoctorCommand (cloudflare:doctor), RulesCommand (cloudflare:rules), PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
-                             IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min)
+                             IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min:
+                             IP rule expiry + panic revert, each in its own try)
 src/Analytics/               GraphQl (GraphQL Analytics fetch + acf_state store, edgeStats ranges), PathGroups (pure path ->
                              home|listings|documents|assets|other), Widget (OnManagerWelcomeHome), WebAnalytics (RUM toggle), Format
 src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
@@ -47,7 +49,8 @@ src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions
                              Suggestions (acf_state `ip_suggestions`), Signals (soft `aanalytics.signals` accessor)
 src/Security/                Turnstile (widget + siteverify, plain Guzzle, handler binding `aCloudflare.turnstile.handler`),
                              TurnstilePipe (login pipe), TurnstileHooks (pipe config, login form, sCommerce rule, Blade, Latte),
-                             FormListerRule, LatteExtension (file-guarded on Latte\Extension)
+                             FormListerRule, LatteExtension (file-guarded on Latte\Extension), WafTemplates (manager
+                             protection + login rate limit), Panic (Under Attack with automatic revert), Toggles (switches)
 src/Support/                 also TurnstileKeys (site key + secret, like the token), SecretFile (shared safe atomic write)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
@@ -270,6 +273,43 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   writes into the by-reference `rules` of `sCommerce.CheckoutValidationRules` (opt-in `forms.scommerce`). Snippet
   `cfTurnstile` = string callable `Turnstile::snippet` (evalSnippet calls strings without `;`). Doctor item `turnstile`
   (OriginCheck::local) warns while `use_captcha` = 1. POST `/turnstile/keys` (`site_key`, `secret_key`).
+- **Ruleset writes** (`Rules\PhaseRules::sync($zone, $phase, $desired, $refs)`): own rules by `ref` only; entrypoint 404
+  (quiet) -> one PUT; else per-rule DELETE / PATCH (compare `PhaseRules::comparable`, which includes `ratelimit`) / POST.
+  A new rule goes `after` the nearest earlier desired rule that exists, else `before: ""`, so the desired order holds
+  (FakeCloudflare honours both). Existing out-of-order own rules are not moved. Used by RuleSync and WafTemplates.
+- **WAF templates** (`Security\WafTemplates`): settings in acf_state `waf_settings` (`allowlist{enabled, ips, countries}`,
+  `probes`, `login_rate`; all off by default), validated by `validate()` (IP/CIDR via `EdgeEnvironment::parseCidr`,
+  ISO-2 countries; the only barrier, since IP sets are unquoted). `preview()` is local; `apply()`/`remove()` per zone
+  over phases `http_request_firewall_custom` (refs `acloudflare_skip`, `acloudflare_manager_allow`, `acloudflare_probes`)
+  and `http_ratelimit` (`acloudflare_login_rate`). The skip rule always goes first when third-party paths exist (also
+  with no template: it exempts them from "I'm Under Attack") and takes **paths only** from bypass sources other than
+  core/marketing/documents/user (never one inside or covering `/manager/`, never cookies or query strings). The
+  manager is matched as `path eq "/manager" or starts_with(path, "/manager/")` (a bare prefix would hit /management).
+  Hosts from `RuleSync::zoneHosts()`; the rate-limit rule is zone-wide, `POST` + path `eq "/manager/"` (login.tpl posts
+  `?a=0`; other manager forms post to index.php). State
+  `waf_templates.zones[<id>]` = `{hash (null after a failed phase), refs, foreign_ratelimit, error, applied_at}`.
+  Saving an allowlist that does not cover the visitor (`REMOTE_ADDR`, or `CF-Connecting-IP` when the peer is inside the
+  Cloudflare ranges and the override did not run; `CF-IPCountry` for countries) is refused with error key
+  `confirm_lockout`; the page asks and resends with `confirm_lockout=1`.
+  Phase names, skip parameters, `ip.src.country` and Free rate-limit fields are UNVERIFIED (constants).
+- **Panic** (`Security\Panic`): `engage(level under_attack|high, hours)` GETs `settings/security_level`, PATCHes, stores
+  acf_state `panic.zones[<id>]` `{previous, level, until, since, by, error}`; a second press keeps `previous` and moves
+  `until`. `revertDue()` (from `cloudflare:expire`) reverts at `until` (not before): GET, PATCH `previous` only when the
+  level is still ours (else the person's level is kept), drop the entry; a failed revert stays. `$now` closure seam.
+  Event `aCloudflare.UnderAttack` `{zone, on, level, until, by}`. Hours: `security.panic_hours` / `panic_max_hours`.
+- **Toggles** (`Security\Toggles`): Bot Fight Mode / AI bots on `zones/<id>/bot_management` (PUT carrying every Free
+  field read before), Hotlink / Email obfuscation as zone settings (PATCH). `read()` GETs only (also the security level)
+  into acf_state `security_toggles`; auth refusal on a set = item `read_only`. Endpoints/fields UNVERIFIED.
+- **Security tab** (`Dashboard::security`, no API call): suggestions (`Suggestions::list`), active `acf_ip_actions`
+  grouped by IP, WAF preview + state, panic, switch snapshot. Routes: POST `/security/waf` (settings),
+  `/security/waf/apply` (`zone?`), `/security/waf/remove` (`confirm`), `/security/panic` (`level`, `hours`, `zone?`),
+  `/security/calm`, `/security/toggles/read`, `/security/toggle` (`zone`, `key`, `enabled`), `/security/ip/place`
+  (`ip`, `mode`, `ttl?`, `note?`; source `manager`), `/security/ip/lift` (`ip`, every source; 502 `api` when a delete failed),
+  `/security/suggestion/accept` (suggestion's TTL, else `default_ttl`), `/security/suggestion/dismiss`. Buttons with
+  `data-acf-confirm` ask first.
+- **eMCP `cloudflare.under_attack`**: `DestructiveSite` (eMCP's destructive gate on top of the write gate); listed by
+  `ToolProvider` only when `interface_exists('EvolutionCMS\eMCP\Contracts\DestructiveSite')`. `enabled: false` = end
+  now; an unparseable `enabled` is refused. `cloudflare.status` carries `under_attack`.
 - **Blade**: never mix `@php(...)` with `@php ... @endphp` blocks in one view (the inline form then swallows the file).
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:

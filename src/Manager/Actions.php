@@ -8,12 +8,19 @@ use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Doctor\OriginCheck;
 use Elcreator\aCloudflare\Doctor\TemplateScan;
 use Elcreator\aCloudflare\Doctor\ZoneDoctor;
+use Elcreator\aCloudflare\Edge\IpActions;
+use Elcreator\aCloudflare\Edge\Suggestions;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Queue\Dispatcher;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\RuleSync;
+use Elcreator\aCloudflare\Security\Panic;
+use Elcreator\aCloudflare\Security\Toggles;
+use Elcreator\aCloudflare\Security\WafTemplates;
+use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\EdgeEnvironment;
 use Elcreator\aCloudflare\Support\EdgeSettings;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
@@ -538,6 +545,278 @@ final class Actions
         }
     }
 
+    /**
+     * The Security tab: suggestions, active IP rules, WAF templates, panic and switches. No API call.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function security(): array
+    {
+        $this->authorize(self::VIEW);
+
+        return Dashboard::security($this->zones, self::may(self::MANAGE));
+    }
+
+    /**
+     * Store the protection templates (nothing is sent until applied). Refuses an allowlist that
+     * would shut out the person saving it, unless `confirm_lockout` is set.
+     *
+     * @param array<string, mixed> $input `allowlist`, `ips`, `countries`, `probes`, `login_rate`, `confirm_lockout`
+     * @return array{settings: array<string, mixed>}
+     * @throws ActionException
+     */
+    public function saveWaf(array $input): array
+    {
+        $this->authorize(self::MANAGE);
+
+        [$settings, $errors] = WafTemplates::validate($input);
+
+        if ($errors !== []) {
+            throw ActionException::invalid($errors);
+        }
+
+        if (WafTemplates::coversVisitor($settings, $_SERVER) === false && !filter_var($input['confirm_lockout'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            // Its own key: the page asks and posts again with `confirm_lockout`.
+            throw ActionException::invalid(['confirm_lockout' => Lang::get('waf_allowlist_lockout')]);
+        }
+
+        State::put(WafTemplates::SETTINGS, $settings);
+
+        return ['settings' => $settings];
+    }
+
+    /**
+     * Send the WAF templates and the login rate limit (only the package's rules) now.
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function applyWaf(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->waf()->apply(self::parseZone($zone)));
+    }
+
+    /**
+     * Delete the package's WAF and rate limiting rules.
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function removeWaf(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->waf()->remove(self::parseZone($zone)));
+    }
+
+    /**
+     * The panic button: "I'm Under Attack" (or High) for `$hours`, reverted by itself.
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function underAttack(mixed $level = 'under_attack', mixed $hours = null, mixed $zone = null, string $by = 'manager'): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $level = $level === null || $level === '' ? 'under_attack' : $level;
+
+        if (!is_string($level) || !in_array($level, Panic::LEVELS, true)) {
+            throw ActionException::invalid(['level' => Lang::get('panic_invalid_level')]);
+        }
+
+        if ($hours === null || $hours === '') {
+            $hours = Config::panicHours();
+        } elseif (!is_scalar($hours) || !preg_match('/^\d+$/', trim((string) $hours)) || (int) $hours < 1 || (int) $hours > Config::panicMaxHours()) {
+            throw ActionException::invalid(['hours' => Lang::get('panic_invalid_hours', ['max' => Config::panicMaxHours()])]);
+        }
+
+        return self::ruleOutcome($this->panic()->engage($level, (int) $hours, self::parseZone($zone), $by), ['read_only', 'failed']);
+    }
+
+    /**
+     * End the panic now (the level found before is put back).
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function calm(mixed $zone = null, string $by = 'manager'): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $results = $this->panic()->release(self::parseZone($zone), $by);
+
+        if ($results === []) {
+            throw new ActionException('nothing', Lang::get('panic_none'), 422);
+        }
+
+        return self::ruleOutcome($results, ['read_only', 'failed']);
+    }
+
+    /**
+     * Read the security switches and level of every mapped zone (or one) now; stored.
+     *
+     * @return array{zones: list<array<string, mixed>>}
+     * @throws ActionException
+     */
+    public function readToggles(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        if ($this->zones->zoneIds() === []) {
+            throw new ActionException('nothing', Lang::get('rules_no_zone'), 422);
+        }
+
+        $this->toggles()->read(self::parseZone($zone));
+
+        return ['zones' => Toggles::report()];
+    }
+
+    /**
+     * Turn one security switch on or off.
+     *
+     * @return array<string, mixed> outcome with `status` set|read_only|failed
+     * @throws ActionException
+     */
+    public function setToggle(mixed $zone, mixed $key, mixed $enabled): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $zone = self::parseZone($zone);
+        $on = filter_var($enabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        if ($zone === null) {
+            throw ActionException::invalid(['zone' => Lang::get('zones_invalid_id')]);
+        }
+
+        if (!is_string($key) || !isset(Toggles::TOGGLES[$key])) {
+            throw ActionException::invalid(['key' => Lang::get('toggle_invalid_key')]);
+        }
+
+        if ($on === null) {
+            throw ActionException::invalid(['enabled' => Lang::get('analytics_rum_invalid')]);
+        }
+
+        try {
+            return $this->toggles()->set($zone, $key, $on);
+        } catch (\InvalidArgumentException) {
+            throw ActionException::invalid(['zone' => Lang::get('doctor_invalid_zone')]);
+        }
+    }
+
+    /**
+     * Block or challenge an address on every zone, as a person (`manager`). The TTL is optional:
+     * none is a permanent rule.
+     *
+     * @return array{rules: int}
+     * @throws ActionException
+     */
+    public function placeIp(mixed $ip, mixed $mode, mixed $ttl = null, mixed $note = ''): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $ip = is_string($ip) ? trim($ip) : '';
+
+        if (!is_string($mode) || !isset(IpActions::MODES[$mode])) {
+            throw ActionException::invalid(['mode' => Lang::get('security_invalid_mode')]);
+        }
+
+        if ($ttl !== null && $ttl !== '' && (!is_scalar($ttl) || !preg_match('/^\d+$/', trim((string) $ttl)))) {
+            throw ActionException::invalid(['ttl' => Lang::get('security_invalid_ttl')]);
+        }
+
+        $result = $this->ipActions()->place($ip, $mode, is_string($note) ? $note : '', $ttl === null || $ttl === '' ? null : (int) $ttl, 'manager');
+
+        if (!$result['ok']) {
+            throw ActionException::invalid(['ip' => Lang::get('security_refused', ['ip' => mb_substr($ip, 0, 60), 'reason' => (string) ($result['reason'] ?? '')])]);
+        }
+
+        Suggestions::forget((string) (EdgeEnvironment::ip($ip) ?? $ip));
+
+        return ['rules' => $result['rules']];
+    }
+
+    /**
+     * Act on a suggestion: place what aAnalytics proposed, with its expiry (default TTL when it
+     * named none), as a person's decision.
+     *
+     * @return array{rules: int}
+     * @throws ActionException
+     */
+    public function acceptSuggestion(mixed $ip): array
+    {
+        $this->authorize(self::MANAGE);
+
+        foreach (Suggestions::list() as $item) {
+            if (is_string($ip) && $item['ip'] === trim($ip)) {
+                $ttl = is_numeric($item['ttl'] ?? null) && (int) $item['ttl'] > 0 ? (int) $item['ttl'] : Config::defaultTtl();
+                $mode = isset(IpActions::MODES[$item['mode']]) ? $item['mode'] : 'challenge';
+
+                return $this->placeIp($item['ip'], $mode, $ttl, (string) $item['note']);
+            }
+        }
+
+        throw ActionException::invalid(['ip' => Lang::get('security_no_suggestion')]);
+    }
+
+    /** @throws ActionException */
+    public function dismissSuggestion(mixed $ip): void
+    {
+        $this->authorize(self::MANAGE);
+
+        Suggestions::forget(is_string($ip) ? trim($ip) : '');
+    }
+
+    /**
+     * Lift every rule the package placed for an address now, whoever placed it.
+     *
+     * @return array{lifted: bool}
+     * @throws ActionException
+     */
+    public function liftIp(mixed $ip): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $ip = is_string($ip) ? trim($ip) : '';
+
+        if (EdgeEnvironment::ip($ip) === null) {
+            throw ActionException::invalid(['ip' => Lang::get('security_invalid_ip')]);
+        }
+
+        if ($this->ipActions()->active($ip) === []) {
+            throw new ActionException('nothing', Lang::get('security_nothing_to_lift'), 422);
+        }
+
+        if (!$this->ipActions()->lift($ip, null, 'manager')) {
+            throw new ActionException('api', Lang::get('security_lift_failed'), 502);
+        }
+
+        return ['lifted' => true];
+    }
+
+    private function waf(): WafTemplates
+    {
+        return self::bound(WafTemplates::class) ?? new WafTemplates(null, $this->zones, null, $this->tokens);
+    }
+
+    private function panic(): Panic
+    {
+        return self::bound(Panic::class) ?? new Panic(null, $this->zones, $this->tokens);
+    }
+
+    private function toggles(): Toggles
+    {
+        return self::bound(Toggles::class) ?? new Toggles(null, $this->zones, $this->tokens);
+    }
+
+    private function ipActions(): IpActions
+    {
+        return self::bound(IpActions::class) ?? new IpActions(null, $this->zones, null, $this->tokens);
+    }
+
     private function graphql(): GraphQl
     {
         return self::bound(GraphQl::class) ?? new GraphQl(null, $this->zones, $this->tokens);
@@ -583,14 +862,17 @@ final class Actions
         return new RuleSync(null, $this->zones, null, null, $this->tokens);
     }
 
-    /** @return array{zones: list<array<string, mixed>>, failed: int} */
-    private static function ruleOutcome(array $results): array
+    /**
+     * @param list<string> $failures statuses that count as failed
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     */
+    private static function ruleOutcome(array $results, array $failures = ['failed']): array
     {
         if ($results === []) {
             throw new ActionException('nothing', Lang::get('rules_no_zone'), 422);
         }
 
-        return ['zones' => $results, 'failed' => count(array_filter($results, static fn ($r) => $r['status'] === 'failed'))];
+        return ['zones' => $results, 'failed' => count(array_filter($results, static fn ($r) => in_array($r['status'], $failures, true)))];
     }
 
     /** @throws ActionException */

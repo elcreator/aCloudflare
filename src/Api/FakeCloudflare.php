@@ -35,6 +35,12 @@ final class FakeCloudflare
     /** @var array<string, array{id: string, phase: string, rules: list<array<string, mixed>>}> zone id => cache phase entrypoint */
     public array $cacheRulesets = [];
 
+    /** @var array<string, array<string, array{id: string, phase: string, rules: list<array<string, mixed>>}>> phase => zone id => entrypoint (WAF custom, rate limiting) */
+    public array $phaseRulesets = [];
+
+    /** @var array<string, array<string, mixed>> zone id => Bot Fight Mode / AI bots config (UNVERIFIED shape) */
+    public array $botManagement = [];
+
     /**
      * Zone settings as a fresh Free zone has them (values are illustrative). Shared by every zone.
      *
@@ -53,6 +59,9 @@ final class FakeCloudflare
         'browser_cache_ttl' => 14400,
         'rocket_loader' => 'off',
         'tiered_cache_smart_topology_enable' => 'off',
+        'security_level' => 'medium',
+        'hotlink_protection' => 'off',
+        'email_obfuscation' => 'on',
     ];
 
     /** @var array<string, array<string, mixed>> site tag => Web Analytics site */
@@ -138,7 +147,8 @@ final class FakeCloudflare
             str_starts_with($rest, 'rulesets/phases/http_request_cache_settings'),
             isset($this->cacheRulesets[$zone]) && str_starts_with($rest, 'rulesets/' . $this->cacheRulesets[$zone]['id'] . '/rules')
                 => $this->allows('cache_rules') ? $this->cacheRules($zone, $method, $rest, $body) : self::denied(),
-            str_starts_with($rest, 'rulesets/phases/http_request_firewall_custom') => $this->allows('waf') ? self::noRuleset() : self::denied(),
+            ($phase = $this->wafPhase($zone, $rest)) !== null => $this->allows('waf') ? $this->wafRules($phase, $zone, $method, $rest, $body) : self::denied(),
+            $rest === 'bot_management' => $this->allows('zone_settings') ? $this->bots($zone, $method, $body) : self::denied(),
             $rest === 'settings' || str_starts_with($rest, 'settings/'), $rest === 'cache/tiered_cache_smart_topology_enable'
                 => $this->settings($zone, $method, $rest, $body),
             str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? $this->accessRules($zone, $method, $rest, $body) : self::denied(),
@@ -260,24 +270,60 @@ final class FakeCloudflare
         return self::error(404, 7000, 'No route for that URI');
     }
 
-    /**
-     * The cache phase entrypoint: 404 until created, PUT replaces it, per-rule POST (first with
-     * `position.before = ""`, else last) / PATCH / DELETE. Every answer is the whole ruleset.
-     */
     private function cacheRules(string $zone, string $method, string $rest, mixed $body): HttpResponse
     {
-        $body = is_array($body) ? $body : [];
         $ruleset = $this->cacheRulesets[$zone] ?? null;
+        $answer = self::rulesetCall('http_request_cache_settings', $ruleset, $method, $rest, $body);
+
+        if ($ruleset !== null) {
+            $this->cacheRulesets[$zone] = $ruleset;
+        }
+
+        return $answer;
+    }
+
+    /** The WAF phase a path addresses: by phase name, or by the id of a stored entrypoint. */
+    private function wafPhase(string $zone, string $rest): ?string
+    {
+        foreach (['http_request_firewall_custom', 'http_ratelimit'] as $phase) {
+            $id = $this->phaseRulesets[$phase][$zone]['id'] ?? null;
+
+            if (str_starts_with($rest, 'rulesets/phases/' . $phase . '/') || ($id !== null && str_starts_with($rest, 'rulesets/' . $id . '/rules'))) {
+                return $phase;
+            }
+        }
+
+        return null;
+    }
+
+    private function wafRules(string $phase, string $zone, string $method, string $rest, mixed $body): HttpResponse
+    {
+        $ruleset = $this->phaseRulesets[$phase][$zone] ?? null;
+        $answer = self::rulesetCall($phase, $ruleset, $method, $rest, $body);
+
+        if ($ruleset !== null) {
+            $this->phaseRulesets[$phase][$zone] = $ruleset;
+        }
+
+        return $answer;
+    }
+
+    /**
+     * A phase entrypoint: 404 until created, PUT replaces it, per-rule POST (first with
+     * `position.before = ""`, after a rule with `position.after`, else last) / PATCH / DELETE.
+     * Every answer is the whole ruleset.
+     */
+    private static function rulesetCall(string $phase, ?array &$ruleset, string $method, string $rest, mixed $body): HttpResponse
+    {
+        $body = is_array($body) ? $body : [];
 
         if (str_starts_with($rest, 'rulesets/phases/')) {
             if ($method === 'PUT') {
-                $ruleset = ['id' => $ruleset['id'] ?? bin2hex(random_bytes(16)), 'phase' => 'http_request_cache_settings', 'kind' => 'zone', 'rules' => []];
+                $ruleset = ['id' => $ruleset['id'] ?? bin2hex(random_bytes(16)), 'phase' => $phase, 'kind' => 'zone', 'rules' => []];
 
                 foreach (is_array($body['rules'] ?? null) ? $body['rules'] : [] as $rule) {
                     $ruleset['rules'][] = self::stored($rule);
                 }
-
-                $this->cacheRulesets[$zone] = $ruleset;
 
                 return self::ok($ruleset);
             }
@@ -288,10 +334,22 @@ final class FakeCloudflare
         $ruleId = preg_match('#/rules/([^/]+)$#', $rest, $m) ? $m[1] : null;
 
         if ($ruleId === null && $method === 'POST') {
-            $first = isset($body['position']['before']) && $body['position']['before'] === '';
+            $position = is_array($body['position'] ?? null) ? $body['position'] : [];
             unset($body['position']);
             $rule = self::stored($body);
-            $ruleset['rules'] = $first ? [$rule, ...$ruleset['rules']] : [...$ruleset['rules'], $rule];
+            $at = count($ruleset['rules']);
+
+            if (($position['before'] ?? null) === '') {
+                $at = 0;
+            } elseif (isset($position['after'])) {
+                foreach ($ruleset['rules'] as $i => $existing) {
+                    if ($existing['id'] === $position['after']) {
+                        $at = $i + 1;
+                    }
+                }
+            }
+
+            array_splice($ruleset['rules'], $at, 0, [$rule]);
         } else {
             $index = null;
 
@@ -315,9 +373,22 @@ final class FakeCloudflare
             }
         }
 
-        $this->cacheRulesets[$zone] = $ruleset;
-
         return self::ok($ruleset);
+    }
+
+    /** Bot Fight Mode and AI bot blocking (Free fields only; endpoint and shape UNVERIFIED). */
+    private function bots(string $zone, string $method, mixed $body): HttpResponse
+    {
+        $current = ($this->botManagement[$zone] ?? []) + ['fight_mode' => false, 'ai_bots_protection' => 'disabled', 'enable_js' => false];
+
+        if ($method === 'PUT') {
+            $current = array_merge($current, array_intersect_key(is_array($body) ? $body : [], $current));
+            $this->botManagement[$zone] = $current;
+        } elseif ($method !== 'GET') {
+            return self::error(404, 7000, 'No route for that URI');
+        }
+
+        return self::ok($current);
     }
 
     /** A rule as Cloudflare keeps it: an id, a ref (the id when none was given), a version. */

@@ -151,6 +151,92 @@ final class ApiController extends Controller
         return $this->mutate($request, fn () => ['rum' => $this->actions()->setWebAnalytics($this->zone($request), $request->input('enabled'))]);
     }
 
+    /** `allowlist`, `ips`, `countries`, `probes`, `login_rate` (1/0), `confirm_lockout`. Stored only. */
+    public function saveWaf(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->saveWaf([
+            'allowlist' => $request->input('allowlist'),
+            'ips' => $request->input('ips', ''),
+            'countries' => $request->input('countries', ''),
+            'probes' => $request->input('probes'),
+            'login_rate' => $request->input('login_rate'),
+            'confirm_lockout' => $request->input('confirm_lockout'),
+        ]));
+    }
+
+    /** Optional `zone` (id). */
+    public function applyWaf(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->applyWaf($this->zone($request)));
+    }
+
+    /** Needs `confirm` = true. */
+    public function removeWaf(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () use ($request) {
+            $actions = $this->actions();
+            $actions->authorize($actions::MANAGE);
+
+            if (!filter_var($request->input('confirm'), FILTER_VALIDATE_BOOLEAN)) {
+                throw ActionException::invalid(['confirm' => Lang::get('waf_remove_confirm')]);
+            }
+
+            return $actions->removeWaf($this->zone($request));
+        });
+    }
+
+    /** `level` (under_attack|high), `hours`, optional `zone`. */
+    public function underAttack(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->underAttack($request->input('level'), $request->input('hours'), $this->zone($request)));
+    }
+
+    /** Optional `zone`. */
+    public function calm(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->calm($this->zone($request)));
+    }
+
+    /** Optional `zone`. Reads the switches from Cloudflare. */
+    public function readToggles(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->readToggles($this->zone($request)));
+    }
+
+    /** `zone`, `key`, `enabled` (1/0). */
+    public function setToggle(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['toggle' => $this->actions()->setToggle($this->zone($request), $request->input('key'), $request->input('enabled'))]);
+    }
+
+    /** `ip`, `mode` (block|challenge), optional `ttl` (seconds) and `note`. */
+    public function placeIp(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->placeIp($request->input('ip'), $request->input('mode'), $request->input('ttl'), $request->input('note', '')));
+    }
+
+    /** `ip`. */
+    public function liftIp(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->liftIp($request->input('ip')));
+    }
+
+    /** `ip`: place what the suggestion proposed. */
+    public function acceptSuggestion(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->acceptSuggestion($request->input('ip')));
+    }
+
+    /** `ip`. */
+    public function dismissSuggestion(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () use ($request) {
+            $this->actions()->dismissSuggestion($request->input('ip'));
+
+            return [];
+        });
+    }
+
     /** Raw: Actions validates it (a non-string is refused, not read as "every zone"). */
     private function zone(Request $request): mixed
     {
