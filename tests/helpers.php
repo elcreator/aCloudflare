@@ -63,6 +63,9 @@ function acfFreshApp(): AcfTestApp
     $app->instance('translator', new AcfTestTranslator());
     $app->bind('config', static fn () => AcfTestCore::config());
     $app->instance('events', new Illuminate\Events\Dispatcher($app));
+    // No TLS handshake with a local web server from the suite; tests bind their own certificate.
+    $app->instance(Elcreator\aCloudflare\Origin\CertificateCheck::SOURCE, static fn (string $host) => null);
+    Elcreator\aCloudflare\Images\CfImage::reset();
     Container::setInstance($app);
     Facade::clearResolvedInstances();
     Facade::setFacadeApplication($app);

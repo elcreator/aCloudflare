@@ -12,6 +12,7 @@ use Elcreator\aCloudflare\Edge\IpActions;
 use Elcreator\aCloudflare\Edge\Signals;
 use Elcreator\aCloudflare\Edge\Suggestions;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
+use Elcreator\aCloudflare\Origin\Snippets;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
@@ -343,12 +344,27 @@ final class Dashboard
         }
 
         $scan = State::get(self::TEMPLATE_SCAN);
+        $network = OriginCheck::stored();
+        $snippets = [];
+
+        // Findings name the server snippet that addresses them; generated text only, nothing applied.
+        foreach ([...$local, ...($network['items'] ?? [])] as $item) {
+            $kind = is_array($item) ? ($item['snippet'] ?? null) : null;
+
+            if (is_string($kind) && in_array($kind, Snippets::KINDS, true) && !isset($snippets[$kind])) {
+                try {
+                    $snippets[$kind] = Snippets::render($kind);
+                } catch (\Throwable) {
+                }
+            }
+        }
 
         return [
             'zones' => ZoneDoctor::report($mayManage),
             'origin' => $local,
-            'network' => OriginCheck::stored(),
+            'network' => $network,
             'templates' => is_array($scan) ? $scan : null,
+            'snippets' => $snippets,
         ];
     }
 

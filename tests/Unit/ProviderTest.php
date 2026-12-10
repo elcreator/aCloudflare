@@ -149,6 +149,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
             \Elcreator\aCloudflare\Console\ExpireCommand::class,
             \Elcreator\aCloudflare\Console\RulesCommand::class,
             \Elcreator\aCloudflare\Console\DoctorCommand::class,
+            \Elcreator\aCloudflare\Console\ServerCommand::class,
         ])
         ->and(\Elcreator\aCloudflare\Queue\Jobs::has('rules_sync'))->toBeTrue()
         ->and(\Elcreator\aCloudflare\Queue\Jobs::has('ip_action'))->toBeTrue()

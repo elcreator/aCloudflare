@@ -27,6 +27,13 @@ class ZoneDoctor
     public const STATE = 'settings_doctor';
 
     /**
+     * Zone setting that says whether Image Transformations (Image Resizing) serve /cdn-cgi/image
+     * (on | open | off). Read from the same settings list, stored as `image_resizing` in the zone
+     * report for `Images\CfImage`; not a recommendation. Id UNVERIFIED against a live zone.
+     */
+    public const IMAGES_SETTING = 'image_resizing';
+
+    /**
      * key => setting path under `zones/<id>/`, the values that pass, the fix value. Setting ids,
      * value spellings and the Tiered Cache endpoint are from Cloudflare's API docs as remembered
      * at implementation time: UNVERIFIED against a live zone. `ssl` is judged in {@see evaluate()}.
@@ -287,6 +294,10 @@ class ZoneDoctor
                 $settings[(string) $setting['id']] = $setting;
             }
         }
+
+        $report[self::IMAGES_SETTING] = isset($settings[self::IMAGES_SETTING]['value']) && is_scalar($settings[self::IMAGES_SETTING]['value'])
+            ? (string) $settings[self::IMAGES_SETTING]['value']
+            : null;
 
         foreach (self::RECOMMENDATIONS as $key => $row) {
             $setting = null;
