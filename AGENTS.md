@@ -19,7 +19,9 @@ src/Http/Controllers/        PageController (placeholder page)
 src/Queue/                   Dispatcher, Queue, SystemQueue (CMS task queue), STaskQueue (sTask), Job, Jobs
 src/Console/JobHandler       the `acloudflare.job` system task handler (file-guarded on the core interface)
 src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask exists)
-src/Support/                 Config, Lang
+src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenStore (the only token reader/writer)
+src/Zones/ZoneMap            host / sMultisite key -> zone id; stored in core/custom/config/aCloudflare/zones.php
+src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -55,6 +57,28 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
 - **Backslashes**: never write a class name containing `\a` through a double-quoted shell/Python string (it becomes a
   BEL character). Use the editor tools.
 - **No real Cloudflare API calls in tests**: Guzzle `MockHandler`. Never use API keys found in projects.
+- **Token sources** (`Support\TokenStore`, first wins): process env `CLOUDFLARE_API_TOKEN`, the same line parsed from
+  core/custom/.env (the CMS caches its env), then `token.file` from config. Saving from the manager writes only
+  `token.file` (atomic, mode 600) and refuses an unset or relative path, `..`, or one under the web root other than
+  `core/custom/` (the nearest existing ancestor is canonicalised, so a first save into a new dir is checked too). A .env token
+  shadows the file: show `source()`. Logged/thrown API messages replace the token with `[token]`; the token check cache
+  stores only a 12-char salted hash fingerprint (never the masked form, its ends are real characters). A test scans
+  every table, the event log and zones.php for the token.
+- **Guzzle comes from the core**, not `require` (a test pins `require` to php + CMS).
+- **API transport** (`Api\Client::handler()`): `api.fake_api` -> `FakeCloudflare` (a Guzzle handler, so the demo runs
+  the real Client code); else a handler bound as `aCloudflare.http.handler`; else the network. `http_errors` is off and
+  every non-success envelope becomes `ApiException` (`getCode()` = first `errors[].code`, `httpStatus`, `retryAfter`,
+  `limit()` parsed from the message: limits are never hardcoded). Errors are logged via `evo()->logEvent` (source
+  `aCloudflare`, type 2 transient / 3 otherwise) unless the call passes `$log = false`.
+- **TokenCheck** classifies a probe: auth refusal (401/403, `ApiException::AUTH_CODES`) = missing; success or the
+  refusal the probe expects (400 for the purge probe, 404 for ruleset entrypoints; never 7000/7003) = granted;
+  anything else (wrong zone id, 5xx, 429) = unknown (null). Inconclusive results are not cached. The purge probe is
+  `POST purge_cache {"files": []}`, rejected as invalid, never a real purge. Analytics counts only when GraphQL
+  returns the zone. GraphQL (`Client::graphql`) has
+  its own envelope: HTTP 200 with `errors[].extensions.code = authz`.
+- **ZoneMap** reads zones.php with `require` (not `config()`, which is compiled into a cache) and calls
+  `opcache_invalidate` after writing. Sites: sMultisite (`class_exists` + `check_sMultisite` + `s_multisites`, active
+  rows, key + domain), else `EVO_SITE_HOSTNAMES` (comma list), else the site URL host. `www.` is matched both ways.
 
 ## Tests
 

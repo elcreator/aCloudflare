@@ -16,4 +16,9 @@ return [
     'queue_hint_cron' => 'The scheduler needs this cron line:',
     'queue_stask_missing' => 'The queue driver is set to sTask, but sTask is not installed.',
     'job_unknown' => 'Unknown aCloudflare job ":job".',
+
+    'token_invalid_format' => 'The Cloudflare API token is empty or contains spaces.',
+    'token_file_missing' => 'No token file is configured. Set token.file in core/custom/config/cms/settings/aCloudflare.php to a path outside the web root, or put CLOUDFLARE_API_TOKEN in core/custom/.env.',
+    'token_file_public' => 'The token file must be outside the web root.',
+    'token_write_failed' => 'The token file could not be written.',
 ];

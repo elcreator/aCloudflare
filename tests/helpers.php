@@ -145,3 +145,69 @@ function acfReset(): AcfTestApp
 
     return acfFreshApp();
 }
+
+/** A fresh empty directory under the system temp dir, removed at shutdown. */
+function acfTempDir(): string
+{
+    $dir = str_replace('\\', '/', sys_get_temp_dir()) . '/acf-test-' . bin2hex(random_bytes(6));
+    mkdir($dir, 0777, true);
+
+    register_shutdown_function(static function () use ($dir): void {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $items = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+
+        foreach ($items as $item) {
+            $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+        }
+
+        @rmdir($dir);
+    });
+
+    return $dir;
+}
+
+/**
+ * A Guzzle handler answering from a queue of responses and recording every request.
+ *
+ * @param list<\Psr\Http\Message\ResponseInterface|\Throwable> $responses
+ * @param list<\Psr\Http\Message\RequestInterface> $history filled as requests are sent
+ */
+function acfMockHandler(array $responses, ?array &$history = null): callable
+{
+    $history = [];
+    $mock = new \GuzzleHttp\Handler\MockHandler($responses);
+
+    return static function (\Psr\Http\Message\RequestInterface $request, array $options) use ($mock, &$history) {
+        $history[] = $request;
+
+        return $mock($request, $options);
+    };
+}
+
+/** A Cloudflare v4 JSON response. */
+function acfCf(int $status, array $body, array $headers = []): \GuzzleHttp\Psr7\Response
+{
+    return new \GuzzleHttp\Psr7\Response($status, ['Content-Type' => 'application/json'] + $headers, (string) json_encode($body));
+}
+
+function acfCfOk(mixed $result, ?array $info = null): \GuzzleHttp\Psr7\Response
+{
+    $body = ['success' => true, 'errors' => [], 'messages' => [], 'result' => $result];
+
+    if ($info !== null) {
+        $body['result_info'] = $info;
+    }
+
+    return acfCf(200, $body);
+}
+
+function acfCfError(int $status, int $code, string $message, array $headers = []): \GuzzleHttp\Psr7\Response
+{
+    return acfCf($status, ['success' => false, 'errors' => [['code' => $code, 'message' => $message]], 'messages' => [], 'result' => null], $headers);
+}

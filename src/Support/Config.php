@@ -52,4 +52,43 @@ final class Config
     {
         return (bool) static::get('mcp.enabled', true);
     }
+
+    public static function apiBaseUrl(): string
+    {
+        $url = rtrim(trim((string) static::get('api.base_url', '')), '/');
+
+        return $url !== '' ? $url : 'https://api.cloudflare.com/client/v4';
+    }
+
+    public static function connectTimeout(): float
+    {
+        return max(1.0, (float) static::get('api.connect_timeout', 5));
+    }
+
+    public static function timeout(): float
+    {
+        return max(1.0, (float) static::get('api.timeout', 20));
+    }
+
+    public static function fakeApi(): bool
+    {
+        return (bool) static::get('api.fake_api', false);
+    }
+
+    public static function tokenFile(): string
+    {
+        return trim((string) static::get('token.file', ''));
+    }
+
+    public static function tokenCheckTtl(): int
+    {
+        return max(0, (int) static::get('token.check_ttl', 3600));
+    }
+
+    public static function zonesFile(): string
+    {
+        $file = trim((string) static::get('zones.file', ''));
+
+        return $file !== '' ? $file : Paths::core() . 'custom/config/aCloudflare/zones.php';
+    }
 }
