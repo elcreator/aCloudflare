@@ -22,3 +22,7 @@ Route::post('/realip', [ApiController::class, 'realIp'])->name('aCloudflare.real
 Route::post('/rules/apply', [ApiController::class, 'applyRules'])->name('aCloudflare.rules_apply');
 Route::post('/rules/remove', [ApiController::class, 'removeRules'])->name('aCloudflare.rules_remove');
 Route::post('/rules/bypass', [ApiController::class, 'saveBypass'])->name('aCloudflare.rules_bypass');
+Route::post('/doctor/run', [ApiController::class, 'runDoctor'])->name('aCloudflare.doctor_run');
+Route::post('/doctor/fix', [ApiController::class, 'fixSetting'])->name('aCloudflare.doctor_fix');
+Route::post('/doctor/origin', [ApiController::class, 'checkOrigin'])->name('aCloudflare.doctor_origin');
+Route::post('/doctor/scan', [ApiController::class, 'scanTemplates'])->name('aCloudflare.doctor_scan');

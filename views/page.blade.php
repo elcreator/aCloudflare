@@ -342,7 +342,119 @@
     </div>
 </section>
 
-@foreach (['doctor', 'security', 'analytics'] as $tab)
+@php $doctor = $d['doctor']; @endphp
+<section class="acf-panel" data-acf-panel="doctor" hidden>
+    <div class="acf-grid">
+        <div class="acf-card acf-wide">
+            <p>{{ $t('doctor_intro') }}</p>
+            @if ($manage)
+                <div class="acf-row">
+                    <button type="button" class="acf-btn acf-primary" data-acf-post="doctor/run">{{ $t('doctor_run') }}</button>
+                    <button type="button" class="acf-btn" data-acf-post="doctor/origin">{{ $t('doctor_origin_run') }}</button>
+                    <button type="button" class="acf-btn" data-acf-post="doctor/scan">{{ $t('doctor_scan_run') }}</button>
+                </div>
+            @endif
+        </div>
+
+        @if ($doctor['zones'] === [])
+            <div class="acf-card acf-wide"><p class="acf-muted">{{ $t('doctor_never') }}</p></div>
+        @endif
+
+        @foreach ($doctor['zones'] as $zone)
+            <div class="acf-card acf-wide" data-acf-doctor-zone="{{ $zone['zone'] }}">
+                <h2>{{ $t('rules_zone', ['zone' => $zone['zone']]) }}</h2>
+                <p class="acf-muted">{{ $t('doctor_checked_at', ['at' => $zone['checked_at'] ?? '-']) }}</p>
+                @if ($zone['error'])
+                    <p class="acf-notice acf-error">{{ $zone['error'] }}</p>
+                @endif
+                @if ($zone['read_only'])
+                    <p class="acf-notice" data-acf-read-only>{{ $t('doctor_read_only') }}</p>
+                @endif
+                @if ($zone['items'] !== [])
+                    <table>
+                        <thead><tr><th>{{ $t('doctor_setting') }}</th><th>{{ $t('doctor_value') }}</th><th></th><th></th></tr></thead>
+                        <tbody>
+                        @foreach ($zone['items'] as $item)
+                            @php $badge = ['ok' => 'yes', 'warn' => 'unknown', 'bad' => 'no', 'unavailable' => ''][$item['status']] ?? ''; @endphp
+                            <tr>
+                                <td><strong>{{ $item['title'] }}</strong><div class="acf-muted">{{ $item['why'] }}</div></td>
+                                <td><code>{{ is_scalar($item['value']) ? (string) $item['value'] : '-' }}</code></td>
+                                <td><span class="acf-badge acf-{{ $badge }}">{{ $t('doctor_status_' . $item['status']) }}</span></td>
+                                <td>
+                                    @if ($item['fixable'])
+                                        <button type="button" class="acf-btn" data-acf-post="doctor/fix" data-acf-data="{{ json_encode(['zone' => $zone['zone'], 'key' => $item['key']]) }}">{{ $t('doctor_fix', ['value' => (string) $item['fix']]) }}</button>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                @endif
+            </div>
+        @endforeach
+
+        <div class="acf-card acf-wide" data-acf-origin>
+            <h2>{{ $t('doctor_origin') }}</h2>
+            <table>
+                <tbody>
+                @foreach ([...$doctor['origin'], ...($doctor['network']['items'] ?? [])] as $item)
+                    @php $badge = ['ok' => 'yes', 'warn' => 'unknown', 'bad' => 'no'][$item['status']] ?? ''; @endphp
+                    <tr>
+                        <td><span class="acf-badge acf-{{ $badge }}">{{ $t('doctor_status_' . $item['status']) }}</span></td>
+                        <td>
+                            {{ $item['text'] }}
+                            @if ($item['key'] === 'realip' && $item['status'] === 'warn' && $manage)
+                                <button type="button" class="acf-btn" data-acf-post="realip" data-acf-data="{{ json_encode(['enabled' => '1']) }}">{{ $t('doctor_realip_enable') }}</button>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+                </tbody>
+            </table>
+            @if ($doctor['network'])
+                <p class="acf-muted">{{ $t('doctor_checked_at', ['at' => $doctor['network']['checked_at']]) }} ({{ $doctor['network']['url'] }})</p>
+            @else
+                <p class="acf-muted">{{ $t('doctor_origin_never') }}</p>
+            @endif
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-templates>
+            <h2>{{ $t('doctor_templates') }}</h2>
+            <p class="acf-muted">{{ $t('doctor_templates_hint') }}</p>
+            @if ($doctor['templates'] === null)
+                <p class="acf-muted">{{ $t('doctor_templates_never') }}</p>
+            @elseif ($doctor['templates']['templates'] === [] && $doctor['templates']['documents'] === [])
+                <p class="acf-notice acf-ok">{{ $t('doctor_templates_clean') }}</p>
+            @else
+                <p>{{ $t('doctor_templates_total', ['count' => $doctor['templates']['total']]) }}</p>
+                <table>
+                    <thead><tr><th>{{ $t('doctor_template') }}</th><th>{{ $t('doctor_reasons') }}</th><th>{{ $t('doctor_documents') }}</th></tr></thead>
+                    <tbody>
+                    @foreach ($doctor['templates']['templates'] as $template)
+                        <tr>
+                            <td>#{{ $template['id'] }} {{ $template['name'] }}</td>
+                            <td>@foreach ($template['reasons'] as $reason)<div>{{ $t('doctor_reason_' . $reason['reason']) }} <code>{{ $reason['via'] }}</code></div>@endforeach</td>
+                            <td>
+                                {{ $template['documents'] }}
+                                @foreach ($template['sample'] as $doc)<div class="acf-muted">{{ $doc['id'] }} <code>{{ $doc['url'] ?? '' }}</code> {{ $doc['title'] }}</div>@endforeach
+                            </td>
+                        </tr>
+                    @endforeach
+                    @foreach ($doctor['templates']['documents'] as $doc)
+                        <tr>
+                            <td>{{ $t('doctor_document', ['id' => $doc['id']]) }} <code>{{ $doc['url'] ?? '' }}</code></td>
+                            <td>@foreach ($doc['reasons'] as $reason)<div>{{ $t('doctor_reason_' . $reason['reason']) }} <code>{{ $reason['via'] }}</code></div>@endforeach</td>
+                            <td>1</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endif
+        </div>
+    </div>
+</section>
+
+@foreach (['security', 'analytics'] as $tab)
     <section class="acf-panel" data-acf-panel="{{ $tab }}" hidden>
         <div class="acf-card"><p class="acf-muted">{{ $t('page_tab_later') }}</p></div>
     </section>
@@ -356,6 +468,8 @@
     'done' => $t('page_done'),
     'failed' => $t('page_failed'),
     'network' => $t('page_network_error'),
+    'fix_read_only' => $t('doctor_fix_read_only'),
+    'fix_failed' => $t('doctor_fix_failed'),
 ], $json) !!}</script>
 <script>
 (function () {
@@ -394,6 +508,8 @@
             var message = i18n.done;
             if (json.failed) { message = json.zones ? i18n.rules_failed : i18n.failed; }
             if (json.queued) { message = i18n.queued; }
+            if (json.fix && json.fix.status === 'read_only') { message = i18n.fix_read_only; }
+            if (json.fix && (json.fix.status === 'failed' || json.fix.status === 'unavailable')) { message = (json.fix.error || i18n.fix_failed); }
             try { sessionStorage.setItem(FLASH, message); } catch (e) {}
             if (done) { done(json); } else { location.reload(); }
         }).catch(function () { show(i18n.network, 'error'); });
@@ -429,7 +545,11 @@
     });
 
     document.querySelectorAll('[data-acf-post]').forEach(function (button) {
-        button.addEventListener('click', function () { post(button.getAttribute('data-acf-post'), {}); });
+        button.addEventListener('click', function () {
+            var data = {};
+            try { data = JSON.parse(button.getAttribute('data-acf-data') || '{}'); } catch (e) {}
+            post(button.getAttribute('data-acf-post'), data);
+        });
     });
 
     document.querySelectorAll('[data-acf-everything]').forEach(function (button) {

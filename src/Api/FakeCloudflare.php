@@ -33,6 +33,26 @@ final class FakeCloudflare
     /** @var array<string, array{id: string, phase: string, rules: list<array<string, mixed>>}> zone id => cache phase entrypoint */
     public array $cacheRulesets = [];
 
+    /**
+     * Zone settings as a fresh Free zone has them (values are illustrative). Shared by every zone.
+     *
+     * @var array<string, mixed>
+     */
+    public array $settings = [
+        'ssl' => 'full',
+        'always_use_https' => 'off',
+        'min_tls_version' => '1.0',
+        'tls_1_3' => 'on',
+        'http3' => 'on',
+        '0rtt' => 'off',
+        'early_hints' => 'off',
+        'brotli' => 'on',
+        'always_online' => 'off',
+        'browser_cache_ttl' => 14400,
+        'rocket_loader' => 'off',
+        'tiered_cache_smart_topology_enable' => 'off',
+    ];
+
     /** @var array<string, string> zone id => name */
     private array $zones;
 
@@ -104,7 +124,8 @@ final class FakeCloudflare
             isset($this->cacheRulesets[$zone]) && str_starts_with($rest, 'rulesets/' . $this->cacheRulesets[$zone]['id'] . '/rules')
                 => $this->allows('cache_rules') ? $this->cacheRules($zone, $method, $rest, $body) : self::denied(),
             str_starts_with($rest, 'rulesets/phases/http_request_firewall_custom') => $this->allows('waf') ? self::noRuleset() : self::denied(),
-            str_starts_with($rest, 'settings') => $this->allows('zone_settings') ? self::ok(['id' => basename($rest), 'value' => 'full', 'editable' => true]) : self::denied(),
+            $rest === 'settings' || str_starts_with($rest, 'settings/'), $rest === 'cache/tiered_cache_smart_topology_enable'
+                => $this->settings($zone, $method, $rest, $body),
             str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? $this->accessRules($zone, $method, $rest, $body) : self::denied(),
             default => self::error(404, 7000, 'No route for that URI'),
         };
@@ -130,6 +151,46 @@ final class FakeCloudflare
         $this->purges[] = ['zone' => $zone, 'body' => $body];
 
         return self::ok(['id' => bin2hex(random_bytes(16))]);
+    }
+
+    /**
+     * Zone settings: the list, one setting, and PATCH of one (`zone_settings` covers read and
+     * edit here; a read-only token is simulated in tests with a MockHandler). Smart Tiered Cache
+     * lives under `cache/`, not `settings/`.
+     */
+    private function settings(string $zone, string $method, string $rest, mixed $body): HttpResponse
+    {
+        if (!$this->allows('zone_settings')) {
+            return self::denied();
+        }
+
+        $one = static fn (string $id, mixed $value) => ['id' => $id, 'value' => $value, 'editable' => true, 'modified_on' => null];
+
+        if ($rest === 'settings') {
+            $list = [];
+
+            foreach ($this->settings as $id => $value) {
+                if ($id !== 'tiered_cache_smart_topology_enable') {
+                    $list[] = $one($id, $value);
+                }
+            }
+
+            return $method === 'GET' ? self::ok($list) : self::error(404, 7000, 'No route for that URI');
+        }
+
+        $id = basename($rest);
+
+        if (!array_key_exists($id, $this->settings)) {
+            return self::error(404, 1003, 'Invalid or missing zone setting');
+        }
+
+        if ($method === 'PATCH') {
+            $this->settings[$id] = is_array($body) && array_key_exists('value', $body) ? $body['value'] : $this->settings[$id];
+        } elseif ($method !== 'GET') {
+            return self::error(404, 7000, 'No route for that URI');
+        }
+
+        return self::ok($one($id, $this->settings[$id]));
     }
 
     /** IP Access Rules: list (the token probe), create, change mode/notes, delete. */

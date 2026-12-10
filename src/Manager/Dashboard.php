@@ -3,6 +3,8 @@
 namespace Elcreator\aCloudflare\Manager;
 
 use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Doctor\OriginCheck;
+use Elcreator\aCloudflare\Doctor\ZoneDoctor;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
@@ -21,6 +23,9 @@ use Illuminate\Support\Facades\DB;
  */
 final class Dashboard
 {
+    /** acf_state key of the last template scan (run from the Doctor tab). */
+    public const TEMPLATE_SCAN = 'doctor_templates';
+
     /** @return array<string, mixed> */
     public static function build(TokenStore $tokens, ZoneMap $zones, int $jobs = 20): array
     {
@@ -41,6 +46,7 @@ final class Dashboard
             'queue' => self::queue(),
             'fake_api' => Config::fakeApi(),
             'rules' => self::rules(new RuleSync(null, $zones, null, null, $tokens)),
+            'doctor' => self::doctor(Actions::may(Actions::MANAGE)),
         ];
     }
 
@@ -171,6 +177,29 @@ final class Dashboard
             'edge_ttl' => Config::rulesEdgeTtl(),
             'marketing' => Config::rulesBypassMarketing(),
             'static' => Config::rulesStatic()['enabled'],
+        ];
+    }
+
+    /**
+     * The Doctor tab from stored results plus the local origin checks (no API or network call).
+     *
+     * @return array<string, mixed>
+     */
+    public static function doctor(bool $mayManage): array
+    {
+        try {
+            $local = OriginCheck::make()->local();
+        } catch (\Throwable) {
+            $local = [];
+        }
+
+        $scan = State::get(self::TEMPLATE_SCAN);
+
+        return [
+            'zones' => ZoneDoctor::report($mayManage),
+            'origin' => $local,
+            'network' => OriginCheck::stored(),
+            'templates' => is_array($scan) ? $scan : null,
         ];
     }
 
