@@ -9,7 +9,7 @@ notes, kept outside git; when it is absent, the code, its docblocks and this fil
 
 ```
 config/aCloudflare.php       merged under cms.settings.aCloudflare (site override: core/custom/config/cms/settings/aCloudflare.php)
-database/migrations/         acf_purge_jobs, acf_ip_actions, acf_state; permissions acloudflare, acloudflare_manage
+database/migrations/         acf_purge_jobs (+zone_id), acf_ip_actions (+zone_id), acf_state; permissions acloudflare, acloudflare_manage
 lang/en/global.php           the only locale; other locales are produced by a translator afterwards
 views/                       page.blade.php (module page, plain Blade + inline JS; evo-ui assets only when present), denied.blade.php
 src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here.
@@ -35,7 +35,10 @@ src/Purge/                   PurgeCollector (request singleton), Purger (send + 
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
 src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
-                             IpsCommand (cloudflare:ips, scheduled daily 04:17)
+                             IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min)
+src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
+                             Policy (never-block guard), IpActionJob (`ip_action`), ThreatListener (aAnalytics events),
+                             Suggestions (acf_state `ip_suggestions`), Signals (soft `aanalytics.signals` accessor)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -158,6 +161,28 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   no paths/token) and `cloudflare.purge` (`WritesSite`; `urls` + `host` or `document`; no Purge Everything). Rights
   come from `evo()->hasPermission()` under eMCP's runAs session. Tests must never define the real eMCP names
   (ProviderTest asserts they are absent): the fake registry uses test-only names through the seams.
+- **Edge contract** (`acloudflare.edge`, version 1, bound in `register()` only when enabled; no IO in the
+  constructor, no method throws). `isProxiedRequest` = `CF_PEER_ADDR` set or `REMOTE_ADDR` in the ranges (never a
+  header alone); `visitorCountry` only when proxied, `XX` -> null; `htmlEdgeCached` reads acf_state
+  `html_cache_rule` `{zones: {<zone id>: {active: bool}}}` (C08 must write it); `canBlock` uses
+  `TokenCheck::cached()` only; `edgeStats` null until analytics. Binding callers are automatic: `blockIp` obeys
+  `security.auto_respond` (off -> stored as a suggestion, returns false; challenge -> block downgraded).
+- **IP actions** (`Edge\IpActions`): single addresses only (no CIDR), one `acf_ip_actions` row per zone
+  (`zone_id`, migration 000004), row inserted before the POST and deleted if Cloudflare refuses (a duplicate rule is
+  never adopted). Repeat = PATCH of our rule; an automatic source (`aAnalytics`, `contract`) never touches a
+  `manager` rule. Automatic TTL: default when null, capped at `max_ttl`; a person may place a permanent one.
+  Contract `challenge` = Cloudflare `managed_challenge`. Notes prefixed `[aCloudflare] `. Lift/expire: a 404 on
+  DELETE counts as lifted, other failures stay for the next run. `aCloudflare.IpActioned` after place/lift
+  (`mode: unblock` for lifts, source `expire` from the command).
+- **Policy guard** (`Edge\Policy::refusal`, also run inside the job): invalid, `no_ranges` (fail closed),
+  `cloudflare`, `private` (priv/reserved; documentation ranges pass, tests use them), `server` (SERVER_ADDR,
+  LOCAL_ADDR, host name addresses, `security.server_ips`), `allowlist`, `good_bot` (signals verified bot, or
+  forward-confirmed rDNS under `BOT_SUFFIXES` when `verify_bots`; no DNS on the listener path).
+- **Threat listeners** never call Cloudflare: `ThreatDetected` (observe ignored) -> suggestion, or a queued
+  `ip_action` place (key `acloudflare:ip:place:<ip>`); `ThreatCleared` -> forget the suggestion, queue a lift
+  (key `...:lift:<ip>`) only when an active `aAnalytics` row exists. Payloads accepted wrapped or spread.
+  A cleared IP is marked in acf_state `ip_cleared`; a queued place carries `at` and is dropped when cleared since.
+  The job throws when Cloudflare refuses (`reason: api`), so the task shows as failed.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
   `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted. Console detection

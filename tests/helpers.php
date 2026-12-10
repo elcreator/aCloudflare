@@ -220,3 +220,38 @@ function acfCfError(int $status, int $code, string $message, array $headers = []
 {
     return acfCf($status, ['success' => false, 'errors' => [['code' => $code, 'message' => $message]], 'messages' => [], 'result' => null], $headers);
 }
+
+/** Edge (IP Access Rules) fixtures, shared by IpActionsTest and EdgeContractTest. */
+const ACF_EZ1 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const ACF_EZ2 = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+function acfEdgeTokens(?string $token = 'tok-edge'): \Elcreator\aCloudflare\Support\TokenStore
+{
+    $dir = acfTempDir();
+
+    return new \Elcreator\aCloudflare\Support\TokenStore($dir . '/none.env', '', $dir . '/www', $dir . '/www/core/', static fn () => $token);
+}
+
+function acfEdgeZones(array $zones = [ACF_EZ1]): \Elcreator\aCloudflare\Zones\ZoneMap
+{
+    $map = new \Elcreator\aCloudflare\Zones\ZoneMap(acfTempDir() . '/zones.php', [['key' => 'example.com', 'hosts' => ['example.com']], ['key' => 'shop', 'hosts' => ['shop.example.org']]]);
+    $map->save(isset($zones[1]) ? ['shop' => $zones[1]] : [], $zones[0] ?? '');
+
+    return $map;
+}
+
+/** A policy with no DNS: `$crawlers` lists addresses that pass as forward-confirmed Googlebot. */
+function acfEdgePolicy(array $server = [], ?array $ranges = null, array $crawlers = []): \Elcreator\aCloudflare\Edge\Policy
+{
+    return new \Elcreator\aCloudflare\Edge\Policy(
+        $server,
+        $ranges ?? \Elcreator\aCloudflare\Support\EdgeRanges::load(),
+        static fn (string $ip) => in_array($ip, $crawlers, true) ? 'crawl-' . str_replace('.', '-', $ip) . '.googlebot.com' : null,
+        static fn (string $host) => array_values(array_filter($crawlers, static fn ($ip) => str_contains($host, str_replace('.', '-', $ip)))),
+    );
+}
+
+function acfBodyOf(\Psr\Http\Message\RequestInterface $request): array
+{
+    return json_decode((string) $request->getBody(), true);
+}

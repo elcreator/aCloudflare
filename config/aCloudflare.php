@@ -67,6 +67,22 @@ return [
         'layout_change' => 'purge',
     ],
 
+    'security' => [
+        // What the package may do on its own when aAnalytics reports a threat (or calls blockIp
+        // through the acloudflare.edge binding). off: only list suggestions in the Security tab.
+        // challenge: challenge at most (a recommended block becomes a challenge). block: either.
+        'auto_respond' => 'off',
+        // Seconds an automatic rule lives when the caller named no expiry, and the longest one allowed.
+        'default_ttl' => 86400,
+        'max_ttl' => 604800,
+        // Addresses or CIDR ranges that are never blocked or challenged.
+        'allowlist' => [],
+        // The server's own public addresses, besides SERVER_ADDR and the host name's addresses.
+        'server_ips' => [],
+        // Refuse addresses whose reverse DNS is a verified search engine crawler (forward-confirmed).
+        'verify_bots' => true,
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

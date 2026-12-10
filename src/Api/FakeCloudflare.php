@@ -27,6 +27,9 @@ final class FakeCloudflare
     /** @var list<array{zone: string, body: mixed}> */
     public array $purges = [];
 
+    /** @var array<string, array<string, mixed>> rule id => IP Access Rule */
+    public array $accessRules = [];
+
     /** @var array<string, string> zone id => name */
     private array $zones;
 
@@ -97,7 +100,7 @@ final class FakeCloudflare
             str_starts_with($rest, 'rulesets/phases/http_request_cache_settings') => $this->allows('cache_rules') ? self::noRuleset() : self::denied(),
             str_starts_with($rest, 'rulesets/phases/http_request_firewall_custom') => $this->allows('waf') ? self::noRuleset() : self::denied(),
             str_starts_with($rest, 'settings') => $this->allows('zone_settings') ? self::ok(['id' => basename($rest), 'value' => 'full', 'editable' => true]) : self::denied(),
-            str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? self::ok([], ['page' => 1, 'per_page' => 1, 'count' => 0, 'total_count' => 0, 'total_pages' => 1]) : self::denied(),
+            str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? $this->accessRules($zone, $method, $rest, $body) : self::denied(),
             default => self::error(404, 7000, 'No route for that URI'),
         };
     }
@@ -122,6 +125,58 @@ final class FakeCloudflare
         $this->purges[] = ['zone' => $zone, 'body' => $body];
 
         return self::ok(['id' => bin2hex(random_bytes(16))]);
+    }
+
+    /** IP Access Rules: list (the token probe), create, change mode/notes, delete. */
+    private function accessRules(string $zone, string $method, string $rest, mixed $body): HttpResponse
+    {
+        $id = preg_match('#^firewall/access_rules/rules/([^/]+)$#', $rest, $m) ? $m[1] : null;
+        $body = is_array($body) ? $body : [];
+
+        if ($id === null && $method === 'GET') {
+            $rules = array_values(array_filter($this->accessRules, static fn ($r) => $r['zone'] === $zone));
+
+            return self::ok($rules, ['page' => 1, 'per_page' => max(1, count($rules)), 'count' => count($rules), 'total_count' => count($rules), 'total_pages' => 1]);
+        }
+
+        if ($id === null && $method === 'POST') {
+            $value = (string) ($body['configuration']['value'] ?? '');
+
+            foreach ($this->accessRules as $rule) {
+                if ($rule['zone'] === $zone && $rule['configuration']['value'] === $value) {
+                    return self::error(400, 10009, 'firewallaccessrules.api.duplicate_of_existing');
+                }
+            }
+
+            $rule = [
+                'id' => bin2hex(random_bytes(16)),
+                'zone' => $zone,
+                'mode' => (string) ($body['mode'] ?? ''),
+                'configuration' => ['target' => (string) ($body['configuration']['target'] ?? ''), 'value' => $value],
+                'notes' => (string) ($body['notes'] ?? ''),
+            ];
+            $this->accessRules[$rule['id']] = $rule;
+
+            return self::ok($rule);
+        }
+
+        if ($id === null || !isset($this->accessRules[$id])) {
+            return self::error(404, 10001, 'firewallaccessrules.api.not_found');
+        }
+
+        if ($method === 'PATCH') {
+            $this->accessRules[$id] = array_merge($this->accessRules[$id], array_intersect_key($body, ['mode' => 1, 'notes' => 1]));
+
+            return self::ok($this->accessRules[$id]);
+        }
+
+        if ($method === 'DELETE') {
+            unset($this->accessRules[$id]);
+
+            return self::ok(['id' => $id]);
+        }
+
+        return self::error(404, 7000, 'No route for that URI');
     }
 
     private function zoneList(array $query): HttpResponse

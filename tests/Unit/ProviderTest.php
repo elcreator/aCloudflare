@@ -117,6 +117,7 @@ it('loads its early file once and without the CMS', function () {
 it('registers the purge job, the per-request collector and the CLI commands', function () {
     \Illuminate\Console\Application::forgetBootstrappers();
     \Elcreator\aCloudflare\Queue\Jobs::forget(\Elcreator\aCloudflare\Purge\Purger::JOB);
+    \Elcreator\aCloudflare\Queue\Jobs::forget('ip_action');
 
     $provider = new aCloudflareServiceProvider($this->app);
     $provider->register();
@@ -144,7 +145,11 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
             \Elcreator\aCloudflare\Console\PurgeCommand::class,
             \Elcreator\aCloudflare\Console\StatusCommand::class,
             \Elcreator\aCloudflare\Console\IpsCommand::class,
-        ]);
+            \Elcreator\aCloudflare\Console\ExpireCommand::class,
+        ])
+        ->and(\Elcreator\aCloudflare\Queue\Jobs::has('ip_action'))->toBeTrue()
+        ->and($this->app->make('events')->hasListeners('aAnalytics.ThreatDetected'))->toBeTrue()
+        ->and($this->app->make('events')->hasListeners('aAnalytics.ThreatCleared'))->toBeTrue();
 
     \Illuminate\Console\Application::forgetBootstrappers();
 });
