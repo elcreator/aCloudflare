@@ -1,3 +1,6 @@
 /docs/
 /tmp/
 /.idea/
+/vendor/
+/.phpunit.cache/
+composer.lock
