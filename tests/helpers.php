@@ -62,6 +62,7 @@ function acfFreshApp(): AcfTestApp
     $app->instance('db.schema', $capsule->schema());
     $app->instance('translator', new AcfTestTranslator());
     $app->bind('config', static fn () => AcfTestCore::config());
+    $app->instance('events', new Illuminate\Events\Dispatcher($app));
     Container::setInstance($app);
     Facade::clearResolvedInstances();
     Facade::setFacadeApplication($app);

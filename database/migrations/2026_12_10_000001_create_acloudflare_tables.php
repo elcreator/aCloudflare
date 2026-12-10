@@ -24,7 +24,7 @@ return new class extends Migration {
                 $table->bigIncrements('id');
                 $table->string('host', 191)->default('');
                 $table->string('reason', 64)->default('');
-                // JSON list of URLs; null when `everything` is set (Purge Everything).
+                // JSON list of URLs; null when Purge Everything was asked (kept when a URL purge escalated).
                 $table->longText('urls')->nullable();
                 // Not named `all`: reserved in MySQL/PostgreSQL and clashes with Model::all().
                 $table->boolean('everything')->default(false);

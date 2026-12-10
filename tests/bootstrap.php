@@ -62,6 +62,12 @@ final class AcfTestCore
     /** @var list<array{int, int, string, string}> */
     public static array $events = [];
 
+    /** @var list<callable> callbacks handed to deferAfterResponse(), recorded and not run */
+    public static array $deferred = [];
+
+    /** @var array<int, string> document id => what makeUrl() answers */
+    public static array $urls = [];
+
     public function getInstance(): self
     {
         return self::$instance ??= new self();
@@ -92,6 +98,27 @@ final class AcfTestCore
         self::$events[] = [(int) $evtid, (int) $type, (string) $msg, (string) $source];
     }
 
+    public function deferAfterResponse(callable $callback): void
+    {
+        self::$deferred[] = $callback;
+    }
+
+    /** Run what deferAfterResponse() recorded, as the CMS does after the response. */
+    public static function runDeferred(): void
+    {
+        $callbacks = self::$deferred;
+        self::$deferred = [];
+
+        foreach ($callbacks as $callback) {
+            $callback();
+        }
+    }
+
+    public function makeUrl($id, $alias = '', $args = '', $scheme = '')
+    {
+        return self::$urls[(int) $id] ?? '';
+    }
+
     public static function config(): \Illuminate\Config\Repository
     {
         return self::$repository ??= new \Illuminate\Config\Repository([
@@ -104,6 +131,8 @@ final class AcfTestCore
         self::$config = [];
         self::$permissions = [];
         self::$events = [];
+        self::$deferred = [];
+        self::$urls = [];
         self::$repository = null;
     }
 }

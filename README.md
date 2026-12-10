@@ -7,7 +7,7 @@ Connect an **Evolution CMS 3.5+** site to Cloudflare with what the **Free plan**
 
 ## Status
 
-The package installs and does nothing visible yet:
+The package installs; purging works from the command line (below), not yet on document saves:
 
 - the database tables (`acf_purge_jobs`, `acf_ip_actions`, `acf_state`) and the permissions `acloudflare` and
   `acloudflare_manage` (granted to administrators);
@@ -48,6 +48,23 @@ Purges caused by a save run right after the response. Retries and long jobs go t
 - `php core/artisan stask:worker` when sTask is installed,
 
 plus the scheduler cron line `* * * * * cd /path/to/core && php artisan schedule:run`.
+
+## Purge from the command line
+
+```sh
+php artisan cloudflare:purge --url=/news/ --url=https://example.com/feed.xml
+php artisan cloudflare:purge --doc=12
+php artisan cloudflare:purge --all            # every mapped zone; add --host=shop.example.com for one
+php artisan cloudflare:status                 # token, zone map, queue, recent purges (--check probes the token)
+```
+
+A console process has no request, so its `EVO_SITE_URL` is `http://localhost/` or the first `EVO_SITE_HOSTNAMES` host
+over plain http. Set `purge.site_url` (e.g. `https://example.com/`) in the config override so paths become the real
+URLs. URLs on `localhost` are never sent; the event log says so.
+
+Other packages can add URLs to every purge by listening to the string event `aCloudflare.CollectPurgeUrls`
+(`{reason, document_id?, urls}`; return more URLs), and learn about finished purges from `aCloudflare.Purged`
+(`{host, urls, all, reason, at}`).
 
 ## License
 

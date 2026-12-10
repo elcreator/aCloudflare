@@ -22,6 +22,8 @@ src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask 
 src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenStore (the only token reader/writer)
 src/Zones/ZoneMap            host / sMultisite key -> zone id; stored in core/custom/config/aCloudflare/zones.php
 src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck
+src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder
+src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -79,6 +81,28 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
 - **ZoneMap** reads zones.php with `require` (not `config()`, which is compiled into a cache) and calls
   `opcache_invalidate` after writing. Sites: sMultisite (`class_exists` + `check_sMultisite` + `s_multisites`, active
   rows, key + domain), else `EVO_SITE_HOSTNAMES` (comma list), else the site URL host. `www.` is matched both ways.
+
+- **Purge flow**: `PurgeCollector::instance()->add(urls, reason, host?, documentId?)` / `all(reason, host?)` only
+  collect; one `evo()->deferAfterResponse()` flush per request (console: sent at once). `Purger::purge()` dispatches
+  `aCloudflare.CollectPurgeUrls` per (reason, document, host) group (payload wrapped as `[$payload]`: an associative
+  array would be spread into arguments), makes URLs absolute (`UrlBuilder`), drops localhost/unmapped hosts with a
+  log line, groups by zone (one `acf_purge_jobs` row per zone, `zone_id` column) and sends.
+- **Merge window** (`purge.window` s, 0 = off): a zone purged less than that ago is not called; its rows stay
+  `queued` and go with the next purge of that zone after the window or the queued `purge` job (key
+  `acloudflare:purge`), which drains every queued row. Nothing sleeps in the after-response callback.
+  `cloudflare:purge` passes `$now = true`.
+- **Batches/escalation**: batch size = learned `acf_state.purge_files_limit` (from `ApiException::limit()`), else
+  `purge.batch_size`. Rate-limited or > `purge.max_batches` batches: Purge Everything, a log line, `everything = 1`
+  and `cf_error` = the escalation note on a *done* row (urls kept). Transient: row back to `queued`, `attempts`++,
+  job pushed; gives up at `purge.max_attempts`. Auth/other refusals: `failed`. The worker does not check task
+  permissions, so creator-less (`created_by` null) retry tasks run.
+- **URL base**: `purge.site_url`, else `EVO_SITE_URL`, else `site_url`; a loopback candidate loses to a real one.
+  Under CLI the core sets `EVO_SITE_URL` from no request (`define.inc.php`): localhost or the first
+  `EVO_SITE_HOSTNAMES` host, always http. The console flush and `sendZone()` catch every throwable (log / requeue).
+- **`aCloudflare.Purged`** payload: `{host, urls: list, all: bool, reason (comma-joined), at: ATOM}`, one per host.
+- **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
+  `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Console detection
+  asks the app (`AcfTestApp::$console`), never `PHP_SAPI`. Commands are run with `setLaravel($app)` + `run()`.
 
 ## Tests
 

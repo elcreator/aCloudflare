@@ -1,0 +1,157 @@
+<?php
+
+namespace Elcreator\aCloudflare\Purge;
+
+use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\Lang;
+use Elcreator\aCloudflare\Zones\ZoneMap;
+use Illuminate\Container\Container;
+
+/**
+ * Absolute URLs for purging. Cloudflare purges by full URL, so a path needs a scheme and a host.
+ *
+ * The base is `purge.site_url` when set, else `EVO_SITE_URL` (fixed by the CMS per request, per
+ * domain under sMultisite), else the `site_url` setting; a loopback candidate loses to a real one. A path given with a host (another site of a multisite) keeps the base's
+ * scheme on that host. A CLI process has no request, so its site URL may be `http://localhost/`:
+ * that is logged once, and such URLs are never sent ({@see isLocal()}).
+ */
+final class UrlBuilder
+{
+    private static bool $warned = false;
+
+    public function __construct(private ?string $siteUrl = null)
+    {
+    }
+
+    public function siteUrl(): string
+    {
+        if ($this->siteUrl === null) {
+            // A console process gets EVO_SITE_URL from no request: http://localhost/, or the first
+            // EVO_SITE_HOSTNAMES host over plain http. `purge.site_url` pins the real one.
+            $candidates = [Config::purgeSiteUrl(), defined('EVO_SITE_URL') ? (string) constant('EVO_SITE_URL') : ''];
+
+            try {
+                $candidates[] = function_exists('evo') ? (string) evo()->getConfig('site_url', '') : '';
+            } catch (\Throwable) {
+                // No CMS: the next fallback.
+            }
+
+            $candidates = array_values(array_filter(array_map('trim', $candidates), static fn ($url) => $url !== ''));
+            $url = $candidates[0] ?? 'http://localhost';
+
+            foreach ($candidates as $candidate) {
+                if (!self::isLocal(ZoneMap::host($candidate))) {
+                    $url = $candidate;
+                    break;
+                }
+            }
+
+            $this->siteUrl = rtrim($url, '/') . '/';
+            $this->warnIfLocal($this->siteUrl);
+        }
+
+        return $this->siteUrl;
+    }
+
+    /**
+     * The absolute http(s) URL, or null for anything that is not one (mailto:, javascript:, '').
+     *
+     * @param string|null $host a host (or URL) a path belongs to; null: the site URL's host
+     */
+    public function absolute(string $url, ?string $host = null): ?string
+    {
+        $url = trim($url);
+
+        if ($url === '' || preg_match('/[\s<>"]/', $url)) {
+            return null;
+        }
+
+        if (preg_match('#^([a-z][a-z0-9+.-]*):#i', $url, $match)) {
+            return in_array(strtolower($match[1]), ['http', 'https'], true) && ZoneMap::host($url) !== '' ? $url : null;
+        }
+
+        $base = $this->siteUrl();
+        $scheme = (string) parse_url($base, PHP_URL_SCHEME);
+
+        if (str_starts_with($url, '//')) {
+            return ZoneMap::host('http:' . $url) !== '' ? $scheme . ':' . $url : null;
+        }
+
+        $host = $host !== null ? ZoneMap::host($host) : '';
+
+        if ($host !== '') {
+            return $scheme . '://' . $host . '/' . ltrim($url, '/');
+        }
+
+        if (str_starts_with($url, '/')) {
+            $origin = $scheme . '://' . parse_url($base, PHP_URL_HOST);
+            $port = parse_url($base, PHP_URL_PORT);
+
+            return $origin . ($port ? ':' . $port : '') . $url;
+        }
+
+        // Evo links are relative to the site URL, which may include a subdirectory.
+        return $base . $url;
+    }
+
+    /** The full URL of a document, or null when the CMS cannot build one. */
+    public function forDocument(int $id): ?string
+    {
+        if ($id <= 0 || !function_exists('evo')) {
+            return null;
+        }
+
+        try {
+            $url = (string) evo()->makeUrl($id, '', '', 'full');
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $url !== '' ? $this->absolute($url) : null;
+    }
+
+    /** Loopback hosts: a purge there means the URL was built without knowing the site. */
+    public static function isLocal(string $host): bool
+    {
+        $host = trim(strtolower($host), '[]');
+
+        return $host === 'localhost' || str_ends_with($host, '.localhost') || $host === '::1' || str_starts_with($host, '127.');
+    }
+
+    private function warnIfLocal(string $url): void
+    {
+        if (self::$warned || !self::isLocal(ZoneMap::host($url)) || !self::inConsole()) {
+            return;
+        }
+
+        self::$warned = true;
+
+        try {
+            evo()->logEvent(0, 2, Lang::get('purge_local_site_url', ['url' => $url]), 'aCloudflare');
+        } catch (\Throwable) {
+            // Logging must never break a purge.
+        }
+    }
+
+    /** Whether this process serves no request (artisan, a worker). Asks the app, so tests can say. */
+    public static function inConsole(): bool
+    {
+        try {
+            $app = Container::getInstance();
+
+            if (method_exists($app, 'runningInConsole')) {
+                return (bool) $app->runningInConsole();
+            }
+        } catch (\Throwable) {
+            // No container: fall back to the SAPI.
+        }
+
+        return PHP_SAPI === 'cli';
+    }
+
+    /** For tests: let the next local site URL warn again. */
+    public static function resetWarning(): void
+    {
+        self::$warned = false;
+    }
+}
