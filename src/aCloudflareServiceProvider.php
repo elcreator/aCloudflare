@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare;
 
+use Elcreator\aCloudflare\Console\IpsCommand;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Console\PurgeCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
@@ -13,7 +14,10 @@ use Elcreator\aCloudflare\Purge\PurgeJob;
 use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Queue\STaskQueue;
 use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\EdgeRanges;
+use Elcreator\aCloudflare\Support\EdgeSettings;
 use EvolutionCMS\ServiceProvider;
+use Illuminate\Http\Request;
 
 class aCloudflareServiceProvider extends ServiceProvider
 {
@@ -37,6 +41,8 @@ class aCloudflareServiceProvider extends ServiceProvider
         Jobs::register(Purger::JOB, PurgeJob::class);
         $this->app->singleton(PurgeCollector::class);
         $this->app->singleton(DocumentEvents::class, static fn () => new DocumentEvents());
+
+        $this->trustCloudflareProxies();
     }
 
     public function boot(): void
@@ -56,7 +62,8 @@ class aCloudflareServiceProvider extends ServiceProvider
             STaskQueue::ensureRegistered();
         }
 
-        $this->commands([PurgeCommand::class, StatusCommand::class]);
+        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class]);
+        $this->scheduleRangeRefresh();
 
         $this->registerListeners();
 
@@ -85,6 +92,59 @@ class aCloudflareServiceProvider extends ServiceProvider
             'permissions' => ['acloudflare'],
             'label' => 'aCloudflare job',
         ]);
+    }
+
+    /**
+     * So `request()->ip()` agrees with `REMOTE_ADDR` (aSocial, eMCP, sApi read the Request). Only
+     * with the real-IP toggle on, merged with proxies the site trusts already. Only For and Proto:
+     * Cloudflare passes client-sent X-Forwarded-Host/Port through.
+     */
+    protected function trustCloudflareProxies(): void
+    {
+        try {
+            if (!Config::isEnabled() || !EdgeSettings::enabled() || !class_exists(Request::class)) {
+                return;
+            }
+
+            $headers = Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO;
+            $current = Request::getTrustedHeaderSet();
+
+            Request::setTrustedProxies(
+                array_values(array_unique(array_merge(Request::getTrustedProxies(), EdgeRanges::load()))),
+                $current > 0 ? $current | $headers : $headers
+            );
+        } catch (\Throwable) {
+            // The Request keeps its own idea of the client IP.
+        }
+    }
+
+    /**
+     * `cloudflare:ips` daily through the CMS scheduler (`schedule:run`). Added once per Schedule,
+     * also when the Schedule was resolved before this boot.
+     */
+    protected function scheduleRangeRefresh(): void
+    {
+        $class = 'Illuminate\Console\Scheduling\Schedule';
+
+        if (!class_exists($class)) {
+            return;
+        }
+
+        $add = static function ($schedule): void {
+            foreach ($schedule->events() as $event) {
+                if ((string) ($event->description ?? '') === IpsCommand::NAME) {
+                    return;
+                }
+            }
+
+            $schedule->command(IpsCommand::NAME)->dailyAt('04:17')->withoutOverlapping()->name(IpsCommand::NAME);
+        };
+
+        $this->app->afterResolving($class, $add);
+
+        if ($this->app->resolved($class)) {
+            $add($this->app->make($class));
+        }
     }
 
     /**

@@ -39,11 +39,15 @@ final class Client
             'connect_timeout' => Config::connectTimeout(),
             'timeout' => Config::timeout(),
             'headers' => [
-                'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
                 'User-Agent' => 'aCloudflare (Evolution CMS)',
             ],
         ];
+
+        // No token: no header at all (GET /ips needs none, and an empty bearer is malformed).
+        if ($token !== '') {
+            $options['headers']['Authorization'] = 'Bearer ' . $token;
+        }
 
         if ($handler !== null) {
             $options['handler'] = HandlerStack::create($handler);

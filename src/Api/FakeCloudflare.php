@@ -58,6 +58,12 @@ final class FakeCloudflare
 
     private function route(string $method, string $path, array $query, mixed $body): HttpResponse
     {
+        if ($method === 'GET' && $path === 'ips') {
+            $bundled = require dirname(__DIR__, 2) . '/resources/cloudflare-ips.php';
+
+            return self::ok(['ipv4_cidrs' => $bundled['ipv4'], 'ipv6_cidrs' => $bundled['ipv6'], 'etag' => 'fake']);
+        }
+
         if ($method === 'GET' && $path === 'user/tokens/verify') {
             return self::ok(['id' => 'f0e1d2c3b4a5968778695a4b3c2d1e0f', 'status' => 'active']);
         }
