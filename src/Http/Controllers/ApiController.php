@@ -60,6 +60,14 @@ final class ApiController extends Controller
         return $this->mutate($request, fn () => ['token' => $this->actions()->saveToken($request->input('token'))]);
     }
 
+    /** `site_key` and `secret_key`. */
+    public function saveTurnstileKeys(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => [
+            'turnstile' => $this->actions()->saveTurnstileKeys($request->input('site_key'), $request->input('secret_key')),
+        ]);
+    }
+
     public function checkToken(Request $request): JsonResponse
     {
         return $this->mutate($request, fn () => ['check' => $this->actions()->checkToken()]);

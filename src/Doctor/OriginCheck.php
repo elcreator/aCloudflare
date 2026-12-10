@@ -4,6 +4,7 @@ namespace Elcreator\aCloudflare\Doctor;
 
 use Closure;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Security\Turnstile;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\EdgeRanges;
 use Elcreator\aCloudflare\Support\EdgeSettings;
@@ -116,6 +117,10 @@ class OriginCheck
         $items[] = $this->realIp($site);
         $items[] = $this->throttle($site);
 
+        if (($captcha = self::captcha()) !== null) {
+            $items[] = $captcha;
+        }
+
         return [...$items, ...$this->core()];
     }
 
@@ -226,6 +231,27 @@ class OriginCheck
             $visible => self::item('throttle', 'warn', 'origin_throttle_suggest'),
             default => self::item('throttle', 'info', 'origin_throttle_wait'),
         };
+    }
+
+    /**
+     * With Turnstile on, the core image captcha only adds friction: it is checked before the
+     * login pipeline (LogInOut::simpleLogin), so recommend turning `use_captcha` off. Never written.
+     */
+    private static function captcha(): ?array
+    {
+        try {
+            if (!Turnstile::make()->enabled()) {
+                return null;
+            }
+
+            $captcha = (string) evo()->getConfig('use_captcha') === '1';
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $captcha
+            ? self::item('turnstile', 'warn', 'origin_turnstile_captcha')
+            : self::item('turnstile', 'ok', 'origin_turnstile_on');
     }
 
     /** Whether `cms.auth.pipeline` lists the throttle pipe (flat list or keyed by entry point). */

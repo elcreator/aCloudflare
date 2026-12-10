@@ -85,6 +85,47 @@ final class Config
         return max(0, (int) static::get('token.check_ttl', 3600));
     }
 
+    public static function turnstileEnabled(): bool
+    {
+        return (bool) static::get('turnstile.enabled', true);
+    }
+
+    public static function turnstileKeysFile(): string
+    {
+        return trim((string) static::get('turnstile.keys_file', ''));
+    }
+
+    /** pass | fail | challenge, or '' for the real keys. */
+    public static function turnstileTestKeys(): string
+    {
+        $mode = strtolower(trim((string) static::get('turnstile.test_keys', '')));
+
+        return in_array($mode, ['pass', 'fail', 'challenge'], true) ? $mode : '';
+    }
+
+    public static function turnstileFailOpen(): bool
+    {
+        return (bool) static::get('turnstile.fail_open', true);
+    }
+
+    public static function turnstileTimeout(): float
+    {
+        return max(1.0, (float) static::get('turnstile.timeout', 5));
+    }
+
+    public static function turnstileTheme(): string
+    {
+        $theme = strtolower(trim((string) static::get('turnstile.theme', 'auto')));
+
+        return in_array($theme, ['auto', 'light', 'dark'], true) ? $theme : 'auto';
+    }
+
+    /** Whether an opt-in form recipe (asocial, scommerce) is on. */
+    public static function turnstileForm(string $form): bool
+    {
+        return (bool) static::get('turnstile.forms.' . $form, false);
+    }
+
     public static function purgeSiteUrl(): string
     {
         return trim((string) static::get('purge.site_url', ''));

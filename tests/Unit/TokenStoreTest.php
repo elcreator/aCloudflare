@@ -73,7 +73,7 @@ it('saves a token to the configured file outside the web root with mode 600', fu
 
     expect(file_get_contents($file))->toBe("saved-token-1234567890\n")
         ->and($store->get())->toBe('saved-token-1234567890')
-        ->and(glob($this->dir . '/private/.acf-token-*'))->toBe([]);
+        ->and(glob($this->dir . '/private/.acf-secret-*'))->toBe([]);
 
     if (PHP_OS_FAMILY !== 'Windows') {
         expect(fileperms($file) & 0777)->toBe(0600);

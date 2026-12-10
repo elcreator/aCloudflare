@@ -126,6 +126,34 @@ addresses, the server's own addresses, `security.allowlist` and verified search 
 every automatic rule expires (`security.default_ttl`, at most `security.max_ttl`). Each placed or lifted rule fires
 `aCloudflare.IpActioned` (`{ip, mode, ttl, note, source}`; `mode` is `unblock` when a rule is lifted).
 
+## Turnstile
+
+[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) (free, no picture puzzles) protects the manager
+login once a site key and a secret key exist. Without keys nothing changes. Create a widget in the Cloudflare
+dashboard, then either put the keys in `core/custom/.env`:
+
+```env
+CLOUDFLARE_TURNSTILE_SITE_KEY=0x4AAAA...
+CLOUDFLARE_TURNSTILE_SECRET_KEY=0x4AAAA...
+```
+
+or set `turnstile.keys_file` to a path outside the web root and save them from the module's Security tab. They are
+never stored in the database. `turnstile.test_keys` (`pass`, `fail`, `challenge`) uses Cloudflare's dummy keys for
+CI and demos.
+
+The manager login check is a login pipe added to `cms.auth.pipeline.login`. When Cloudflare cannot be reached,
+`turnstile.fail_open` (on by default) lets the login through and writes a log line, so a Cloudflare outage cannot
+lock you out of the manager. With Turnstile on, turn off the core image captcha (`use_captcha`). The doctor reminds
+you.
+
+Other forms: put the widget in the form, then check it on the server.
+
+- Widget: ``[[cfTurnstile? &action=`contact`]]``, Blade `@turnstile('contact')`, or `{turnstile}` with aLatteX.
+- FormLister: `'cf-turnstile-response' => ['custom' => ['function' => '\Elcreator\aCloudflare\Security\FormListerRule::validate', 'message' => '...']]`.
+- aSocial: `turnstile.forms.asocial = true` checks its password sign-in form. Social callbacks are never checked.
+- sCommerce: `turnstile.forms.scommerce = true` adds a rule to checkout and quick order through
+  `sCommerce.CheckoutValidationRules`.
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
