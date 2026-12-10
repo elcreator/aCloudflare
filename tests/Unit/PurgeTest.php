@@ -332,6 +332,23 @@ it('never sends localhost URLs or hosts without a zone, and says so', function (
         ->and($log)->toContain('No Cloudflare zone is mapped for: unknown.test');
 });
 
+it('moves full loopback URLs onto a pinned purge.site_url and sends them', function () {
+    config(['cms.settings.aCloudflare.purge' => ['site_url' => 'https://example.com/']]);
+    $builder = new UrlBuilder('https://example.com/');
+
+    expect($builder->absolute('http://localhost:8081/news/?p=2'))->toBe('https://example.com/news/?p=2')
+        ->and($builder->absolute('http://127.0.0.1/a'))->toBe('https://example.com/a')
+        ->and($builder->absolute('https://other.example.org/a'))->toBe('https://other.example.org/a');
+
+    acfPurger([acfCfOk([])], $history)->purge([['reason' => 'doc_save', 'urls' => ['http://localhost:8081/news/']]]);
+
+    expect(acfBody($history[0]))->toBe(['files' => ['https://example.com/news/']]);
+
+    config(['cms.settings.aCloudflare.purge' => ['site_url' => 'http://localhost/']]);
+
+    expect((new UrlBuilder('https://example.com/'))->absolute('http://localhost:8081/a'))->toBe('http://localhost:8081/a');
+});
+
 it('builds absolute URLs from paths, hosts and the site URL', function () {
     $builder = new UrlBuilder('https://example.com/sub/');
     AcfTestCore::$urls = [7 => 'https://example.com/sub/about/', 8 => 'news/item.html'];

@@ -3,6 +3,7 @@
 namespace Elcreator\aCloudflare;
 
 use Elcreator\aCloudflare\Analytics\Widget;
+use Elcreator\aCloudflare\Console\DemoCommand;
 use Elcreator\aCloudflare\Console\DoctorCommand;
 use Elcreator\aCloudflare\Console\ExpireCommand;
 use Elcreator\aCloudflare\Console\IpsCommand;
@@ -90,7 +91,7 @@ class aCloudflareServiceProvider extends ServiceProvider
             STaskQueue::ensureRegistered();
         }
 
-        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class, RulesCommand::class, RedirectsCommand::class, DoctorCommand::class, ServerCommand::class]);
+        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class, RulesCommand::class, RedirectsCommand::class, DoctorCommand::class, ServerCommand::class, DemoCommand::class]);
         $this->scheduleCommands();
 
         $this->registerListeners();

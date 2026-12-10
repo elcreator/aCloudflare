@@ -13,7 +13,8 @@ use Illuminate\Container\Container;
  * The base is `purge.site_url` when set, else `EVO_SITE_URL` (fixed by the CMS per request, per
  * domain under sMultisite), else the `site_url` setting; a loopback candidate loses to a real one. A path given with a host (another site of a multisite) keeps the base's
  * scheme on that host. A CLI process has no request, so its site URL may be `http://localhost/`:
- * that is logged once, and such URLs are never sent ({@see isLocal()}).
+ * that is logged once, and such URLs are never sent ({@see isLocal()}) unless `purge.site_url` pins a
+ * real origin, which full loopback URLs are then moved onto ({@see pinLocal()}).
  */
 final class UrlBuilder
 {
@@ -67,7 +68,7 @@ final class UrlBuilder
         }
 
         if (preg_match('#^([a-z][a-z0-9+.-]*):#i', $url, $match)) {
-            return in_array(strtolower($match[1]), ['http', 'https'], true) && ZoneMap::host($url) !== '' ? $url : null;
+            return in_array(strtolower($match[1]), ['http', 'https'], true) && ZoneMap::host($url) !== '' ? self::pinLocal($url) : null;
         }
 
         $base = $this->siteUrl();
@@ -108,6 +109,25 @@ final class UrlBuilder
         }
 
         return $url !== '' ? $this->absolute($url) : null;
+    }
+
+    /**
+     * A full URL on a loopback host moved onto `purge.site_url` when that pins a real site.
+     *
+     * `makeUrl(..., 'full')` answers on the host the CMS runs under: http://localhost/ in a console
+     * process, or the local address of a site served behind a tunnel or in the demo. The pin says
+     * which public origin those pages have; without it such URLs stay local and are never sent.
+     */
+    private static function pinLocal(string $url): string
+    {
+        $pinned = Config::purgeSiteUrl();
+
+        if ($pinned === '' || !self::isLocal(ZoneMap::host($url)) || self::isLocal(ZoneMap::host($pinned))
+            || !preg_match('#^(https?://[^/?\#]+)#i', $pinned, $origin)) {
+            return $url;
+        }
+
+        return (string) preg_replace('#^https?://[^/?\#]+#i', $origin[1], $url);
     }
 
     /** Loopback hosts: a purge there means the URL was built without knowing the site. */
