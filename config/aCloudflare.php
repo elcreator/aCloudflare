@@ -83,6 +83,24 @@ return [
         'verify_bots' => true,
     ],
 
+    'rules' => [
+        // Seconds the edge keeps a cached HTML page; content changes purge it sooner.
+        'edge_ttl' => 7200,
+        // Do not edge-cache requests carrying utm_* or gclid: origin code that captures them
+        // (sCommerce's sc_marketing cookie) never runs on a cache hit.
+        'bypass_marketing' => true,
+        // Bypass published documents that are not text/html or have cacheable = 0, up to this many.
+        'documents' => true,
+        'documents_limit' => 200,
+        // A second rule giving static files an edge and browser TTL, for origins that send no Cache-Control.
+        'static' => [
+            'enabled' => false,
+            'edge_ttl' => 2592000,
+            'browser_ttl' => 86400,
+            'extensions' => ['css', 'js', 'mjs', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'woff', 'woff2', 'ttf'],
+        ],
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

@@ -118,6 +118,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
     \Illuminate\Console\Application::forgetBootstrappers();
     \Elcreator\aCloudflare\Queue\Jobs::forget(\Elcreator\aCloudflare\Purge\Purger::JOB);
     \Elcreator\aCloudflare\Queue\Jobs::forget('ip_action');
+    \Elcreator\aCloudflare\Queue\Jobs::forget('rules_sync');
 
     $provider = new aCloudflareServiceProvider($this->app);
     $provider->register();
@@ -146,7 +147,9 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
             \Elcreator\aCloudflare\Console\StatusCommand::class,
             \Elcreator\aCloudflare\Console\IpsCommand::class,
             \Elcreator\aCloudflare\Console\ExpireCommand::class,
+            \Elcreator\aCloudflare\Console\RulesCommand::class,
         ])
+        ->and(\Elcreator\aCloudflare\Queue\Jobs::has('rules_sync'))->toBeTrue()
         ->and(\Elcreator\aCloudflare\Queue\Jobs::has('ip_action'))->toBeTrue()
         ->and($this->app->make('events')->hasListeners('aAnalytics.ThreatDetected'))->toBeTrue()
         ->and($this->app->make('events')->hasListeners('aAnalytics.ThreatCleared'))->toBeTrue();

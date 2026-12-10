@@ -30,6 +30,9 @@ final class FakeCloudflare
     /** @var array<string, array<string, mixed>> rule id => IP Access Rule */
     public array $accessRules = [];
 
+    /** @var array<string, array{id: string, phase: string, rules: list<array<string, mixed>>}> zone id => cache phase entrypoint */
+    public array $cacheRulesets = [];
+
     /** @var array<string, string> zone id => name */
     private array $zones;
 
@@ -97,7 +100,9 @@ final class FakeCloudflare
         return match (true) {
             $rest === '' && $method === 'GET' => $this->allows('zone_read') ? self::ok($this->zone($zone)) : self::denied(),
             $rest === 'purge_cache' && $method === 'POST' => $this->purge($zone, $body),
-            str_starts_with($rest, 'rulesets/phases/http_request_cache_settings') => $this->allows('cache_rules') ? self::noRuleset() : self::denied(),
+            str_starts_with($rest, 'rulesets/phases/http_request_cache_settings'),
+            isset($this->cacheRulesets[$zone]) && str_starts_with($rest, 'rulesets/' . $this->cacheRulesets[$zone]['id'] . '/rules')
+                => $this->allows('cache_rules') ? $this->cacheRules($zone, $method, $rest, $body) : self::denied(),
             str_starts_with($rest, 'rulesets/phases/http_request_firewall_custom') => $this->allows('waf') ? self::noRuleset() : self::denied(),
             str_starts_with($rest, 'settings') => $this->allows('zone_settings') ? self::ok(['id' => basename($rest), 'value' => 'full', 'editable' => true]) : self::denied(),
             str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? $this->accessRules($zone, $method, $rest, $body) : self::denied(),
@@ -177,6 +182,77 @@ final class FakeCloudflare
         }
 
         return self::error(404, 7000, 'No route for that URI');
+    }
+
+    /**
+     * The cache phase entrypoint: 404 until created, PUT replaces it, per-rule POST (first with
+     * `position.before = ""`, else last) / PATCH / DELETE. Every answer is the whole ruleset.
+     */
+    private function cacheRules(string $zone, string $method, string $rest, mixed $body): HttpResponse
+    {
+        $body = is_array($body) ? $body : [];
+        $ruleset = $this->cacheRulesets[$zone] ?? null;
+
+        if (str_starts_with($rest, 'rulesets/phases/')) {
+            if ($method === 'PUT') {
+                $ruleset = ['id' => $ruleset['id'] ?? bin2hex(random_bytes(16)), 'phase' => 'http_request_cache_settings', 'kind' => 'zone', 'rules' => []];
+
+                foreach (is_array($body['rules'] ?? null) ? $body['rules'] : [] as $rule) {
+                    $ruleset['rules'][] = self::stored($rule);
+                }
+
+                $this->cacheRulesets[$zone] = $ruleset;
+
+                return self::ok($ruleset);
+            }
+
+            return $ruleset === null ? self::noRuleset() : self::ok($ruleset);
+        }
+
+        $ruleId = preg_match('#/rules/([^/]+)$#', $rest, $m) ? $m[1] : null;
+
+        if ($ruleId === null && $method === 'POST') {
+            $first = isset($body['position']['before']) && $body['position']['before'] === '';
+            unset($body['position']);
+            $rule = self::stored($body);
+            $ruleset['rules'] = $first ? [$rule, ...$ruleset['rules']] : [...$ruleset['rules'], $rule];
+        } else {
+            $index = null;
+
+            foreach ($ruleset['rules'] as $i => $rule) {
+                if ($rule['id'] === $ruleId) {
+                    $index = $i;
+                }
+            }
+
+            if ($index === null) {
+                return self::error(404, 10006, 'rule not found');
+            }
+
+            if ($method === 'PATCH') {
+                unset($body['position']);
+                $ruleset['rules'][$index] = self::stored(['id' => $ruleId] + $body);
+            } elseif ($method === 'DELETE') {
+                array_splice($ruleset['rules'], $index, 1);
+            } else {
+                return self::error(404, 7000, 'No route for that URI');
+            }
+        }
+
+        $this->cacheRulesets[$zone] = $ruleset;
+
+        return self::ok($ruleset);
+    }
+
+    /** A rule as Cloudflare keeps it: an id, a ref (the id when none was given), a version. */
+    private static function stored(array $rule): array
+    {
+        $rule['id'] = (string) ($rule['id'] ?? bin2hex(random_bytes(16)));
+        $rule['ref'] = (string) ($rule['ref'] ?? $rule['id']);
+        $rule['version'] = '1';
+        $rule['enabled'] = (bool) ($rule['enabled'] ?? true);
+
+        return $rule;
     }
 
     private function zoneList(array $query): HttpResponse

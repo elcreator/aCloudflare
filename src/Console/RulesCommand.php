@@ -1,0 +1,82 @@
+<?php
+
+namespace Elcreator\aCloudflare\Console;
+
+use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Rules\RuleSync;
+use Illuminate\Console\Command;
+
+/**
+ * `cloudflare:rules`: show the cache rules the package would send (default, no API call), apply
+ * them now or through the queue, or remove them. Only the package's own rules are ever touched.
+ */
+class RulesCommand extends Command
+{
+    public const NAME = 'cloudflare:rules';
+
+    protected $signature = 'cloudflare:rules
+        {--preview : Show the rules that would be sent (the default)}
+        {--apply : Create or update the rules in every mapped zone}
+        {--remove : Delete the package\'s rules}
+        {--queue : With --apply, push the sync to the queue instead of running it now}
+        {--zone= : Only this zone id}';
+
+    protected $description = 'Preview, apply or remove the HTML cache rule';
+
+    public function handle(): int
+    {
+        $sync = RuleSync::make();
+        $zone = is_string($this->option('zone')) && $this->option('zone') !== '' ? strtolower((string) $this->option('zone')) : null;
+
+        if ($this->option('apply') && $this->option('queue')) {
+            $id = Dispatcher::push(RuleSync::JOB, $zone !== null ? ['zone' => $zone] : [], RuleSync::KEY);
+            $this->line('Queued' . ($id !== null ? ' (task ' . $id . ')' : '') . '.');
+
+            return self::SUCCESS;
+        }
+
+        if ($this->option('apply') || $this->option('remove')) {
+            $results = $this->option('remove') ? $sync->remove($zone) : $sync->apply($zone);
+
+            if ($results === []) {
+                $this->warn('No mapped zone.');
+
+                return self::FAILURE;
+            }
+
+            foreach ($results as $result) {
+                $changes = [];
+
+                foreach ($result['changes'] as $ref => $change) {
+                    $changes[] = $ref . ' ' . $change;
+                }
+
+                $this->line($result['zone'] . ': ' . $result['status'] . ($changes !== [] ? ' (' . implode(', ', $changes) . ')' : '')
+                    . (isset($result['error']) ? ' - ' . $result['error'] : ''));
+            }
+
+            return in_array('failed', array_column($results, 'status'), true) ? self::FAILURE : self::SUCCESS;
+        }
+
+        $plans = $sync->preview($zone);
+
+        if ($plans === []) {
+            $this->warn('No mapped zone.');
+
+            return self::FAILURE;
+        }
+
+        $state = RuleSync::state();
+
+        foreach ($plans as $plan) {
+            $applied = $state[$plan['zone']] ?? null;
+            $this->line('Zone ' . $plan['zone'] . ' (' . implode(', ', $plan['hosts']) . ')');
+            $this->line('  applied: ' . ($applied === null ? 'never' : (($applied['active'] ?? false) ? 'yes' : 'no') . ', ' . (($applied['hash'] ?? null) === $plan['hash'] ? 'current' : 'out of date')));
+            $this->line('  expression (' . $plan['length'] . ' chars):');
+            $this->line('  ' . $plan['expression']);
+            $this->line('  rules: ' . json_encode($plan['rules'], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+        }
+
+        return self::SUCCESS;
+    }
+}

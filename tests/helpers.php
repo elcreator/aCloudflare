@@ -108,6 +108,8 @@ function acfCreateCmsTables(Capsule $capsule): void
         $table->string('alias', 245)->default('');
         $table->boolean('published')->default(true);
         $table->boolean('deleted')->default(false);
+        $table->string('contentType', 50)->default('text/html');
+        $table->unsignedInteger('cacheable')->default(1);
     });
 
     $schema->create('system_cli_tasks', function (Blueprint $table) {
@@ -254,4 +256,19 @@ function acfEdgePolicy(array $server = [], ?array $ranges = null, array $crawler
 function acfBodyOf(\Psr\Http\Message\RequestInterface $request): array
 {
     return json_decode((string) $request->getBody(), true);
+}
+
+/** A Blade view factory reading the package's views, compiled into a temp dir. */
+function acfViews(AcfTestApp $app): void
+{
+    $files = new Illuminate\Filesystem\Filesystem();
+    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, acfTempDir());
+    $resolver = new Illuminate\View\Engines\EngineResolver();
+    $resolver->register('blade', static fn () => new Illuminate\View\Engines\CompilerEngine($compiler, $files));
+    $resolver->register('php', static fn () => new Illuminate\View\Engines\PhpEngine($files));
+    $factory = new Illuminate\View\Factory($resolver, new Illuminate\View\FileViewFinder($files, []), $app->make('events'));
+    $factory->setContainer($app);
+    $factory->addNamespace('aCloudflare', dirname(__DIR__) . '/views');
+    $app->instance('view', $factory);
+    $app->instance(Illuminate\Contracts\View\Factory::class, $factory);
 }

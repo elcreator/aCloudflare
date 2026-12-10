@@ -149,11 +149,12 @@ it('refuses a purge without acloudflare_manage, and one that names nothing', fun
         ->and($history)->toBe([]);
 });
 
-it('marks only cloudflare.purge as writing the site', function () {
+it('marks cloudflare.purge and cloudflare.rules.sync as writing the site', function () {
     $root = dirname(__DIR__, 2) . '/src/Mcp';
     $purge = (string) file_get_contents($root . '/Tools/PurgeTool.php');
     $status = (string) file_get_contents($root . '/Tools/StatusTool.php');
     $provider = (string) file_get_contents($root . '/ToolProvider.php');
+    $rules = (string) file_get_contents($root . '/Tools/RulesSyncTool.php');
 
     expect($purge)->toContain("#[Name('cloudflare.purge')]")
         ->and($purge)->toMatch('/class PurgeTool extends CloudflareTool implements WritesSite/')
@@ -161,7 +162,9 @@ it('marks only cloudflare.purge as writing the site', function () {
         ->and($status)->toContain("#[Name('cloudflare.status')]")
         ->and($status)->not->toContain('WritesSite')
         ->and($provider)->toContain('implements Contract')
-        ->and($provider)->toContain('[StatusTool::class, PurgeTool::class]');
+        ->and($provider)->toContain('[StatusTool::class, PurgeTool::class, RulesSyncTool::class]')
+        ->and($rules)->toContain("#[Name('cloudflare.rules.sync')]")
+        ->and($rules)->toMatch('/class RulesSyncTool extends CloudflareTool implements WritesSite/');
 });
 
 it('is registered from boot()', function () {

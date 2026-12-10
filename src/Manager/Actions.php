@@ -6,6 +6,9 @@ use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Rules\BypassRegistry;
+use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Support\EdgeSettings;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
@@ -255,6 +258,152 @@ final class Actions
         }
 
         return WhatSiteSees::current();
+    }
+
+    /**
+     * The cache rules as they would be sent, what was applied, and the person's own exclusions.
+     * No API call.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function rules(): array
+    {
+        $this->authorize(self::VIEW);
+
+        return Dashboard::rules($this->ruleSync());
+    }
+
+    /**
+     * Create or update the package's cache rules now (calls Cloudflare).
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function applyRules(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->ruleSync()->apply(self::parseZone($zone)));
+    }
+
+    /**
+     * Delete the package's cache rules (never anyone else's).
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function removeRules(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->ruleSync()->remove(self::parseZone($zone)));
+    }
+
+    /**
+     * Replace the person's exclusions. When a rule is live, a re-sync is queued.
+     *
+     * @param mixed $paths, $cookies, $queryParams text (one per line) or lists
+     * @return array{user: array<string, list<string>>, queued: bool}
+     * @throws ActionException
+     */
+    public function saveBypass(mixed $paths, mixed $cookies, mixed $queryParams): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $input = ['paths' => $paths, 'cookies' => $cookies, 'query_params' => $queryParams];
+        $clean = [];
+        $errors = [];
+
+        foreach ($input as $kind => $value) {
+            $list = is_string($value) ? (preg_split('/[\r\n,]+/', $value) ?: []) : (is_array($value) ? $value : []);
+            $clean[$kind] = [];
+
+            foreach ($list as $item) {
+                if (is_string($item) && trim($item) === '') {
+                    continue;
+                }
+
+                $normal = BypassRegistry::normalize($kind, $item);
+
+                if ($normal === null) {
+                    $errors[$kind] = Lang::get('rules_bypass_invalid', ['value' => is_scalar($item) ? mb_substr((string) $item, 0, 100) : '?']);
+                    continue 2;
+                }
+
+                $clean[$kind][] = $normal;
+            }
+
+            if (count($clean[$kind]) > 100) {
+                $errors[$kind] = Lang::get('rules_bypass_too_many', ['max' => 100]);
+            }
+        }
+
+        if ($errors !== []) {
+            throw ActionException::invalid($errors);
+        }
+
+        BypassRegistry::saveUser($clean);
+
+        $queued = false;
+
+        if (array_filter(RuleSync::state(), static fn ($z) => ($z['active'] ?? false) === true) !== []) {
+            try {
+                Dispatcher::push(RuleSync::JOB, [], RuleSync::KEY, self::userId());
+                $queued = true;
+            } catch (\Throwable) {
+                $queued = false;
+            }
+        }
+
+        return ['user' => BypassRegistry::user(), 'queued' => $queued];
+    }
+
+    private function ruleSync(): RuleSync
+    {
+        try {
+            $container = Container::getInstance();
+
+            if ($container->bound(RuleSync::class)) {
+                return $container->make(RuleSync::class);
+            }
+        } catch (\Throwable) {
+        }
+
+        return new RuleSync(null, $this->zones, null, null, $this->tokens);
+    }
+
+    /** @return array{zones: list<array<string, mixed>>, failed: int} */
+    private static function ruleOutcome(array $results): array
+    {
+        if ($results === []) {
+            throw new ActionException('nothing', Lang::get('rules_no_zone'), 422);
+        }
+
+        return ['zones' => $results, 'failed' => count(array_filter($results, static fn ($r) => $r['status'] === 'failed'))];
+    }
+
+    /** @throws ActionException */
+    private static function parseZone(mixed $zone): ?string
+    {
+        if ($zone === null || $zone === '') {
+            return null;
+        }
+
+        if (!is_string($zone) || !preg_match('/^[a-f0-9]{32}$/i', trim($zone))) {
+            throw ActionException::invalid(['zone' => Lang::get('zones_invalid_id')]);
+        }
+
+        return strtolower(trim($zone));
+    }
+
+    private static function userId(): int
+    {
+        try {
+            return function_exists('evo') ? (int) evo()->getLoginUserID('mgr') : 0;
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 
     /**

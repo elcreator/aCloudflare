@@ -6,6 +6,7 @@ use Elcreator\aCloudflare\Console\ExpireCommand;
 use Elcreator\aCloudflare\Console\IpsCommand;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Console\PurgeCommand;
+use Elcreator\aCloudflare\Console\RulesCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
 use Elcreator\aCloudflare\Edge\EdgeService;
 use Elcreator\aCloudflare\Edge\IpActionJob;
@@ -18,6 +19,8 @@ use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\PurgeJob;
 use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Queue\STaskQueue;
+use Elcreator\aCloudflare\Rules\RuleSync;
+use Elcreator\aCloudflare\Rules\RuleSyncJob;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\EdgeRanges;
 use Elcreator\aCloudflare\Support\EdgeSettings;
@@ -45,6 +48,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         // In register(): the task worker resolves jobs before any boot method has run.
         Jobs::register(Purger::JOB, PurgeJob::class);
         Jobs::register(IpActionJob::NAME, IpActionJob::class);
+        Jobs::register(RuleSync::JOB, RuleSyncJob::class);
         $this->app->singleton(PurgeCollector::class);
         $this->app->singleton(DocumentEvents::class, static fn () => new DocumentEvents());
 
@@ -69,7 +73,7 @@ class aCloudflareServiceProvider extends ServiceProvider
             STaskQueue::ensureRegistered();
         }
 
-        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class]);
+        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class, RulesCommand::class]);
         $this->scheduleCommands();
 
         $this->registerListeners();

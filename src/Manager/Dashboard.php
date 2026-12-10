@@ -6,6 +6,8 @@ use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Rules\BypassRegistry;
+use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
@@ -38,6 +40,7 @@ final class Dashboard
             'layout_pending' => array_values((array) State::get(DocumentEvents::STATE_LAYOUT_PENDING, [])),
             'queue' => self::queue(),
             'fake_api' => Config::fakeApi(),
+            'rules' => self::rules(new RuleSync(null, $zones, null, null, $tokens)),
         ];
     }
 
@@ -128,6 +131,47 @@ final class Dashboard
                 'error' => $done ? null : $message,
             ];
         })->all();
+    }
+
+    /**
+     * The Rules tab: per zone the rule as it would be sent, whether it is applied and current,
+     * and where each exclusion comes from. No API call.
+     *
+     * @return array<string, mixed>
+     */
+    public static function rules(RuleSync $sync): array
+    {
+        $state = RuleSync::state();
+        $zones = [];
+
+        try {
+            $plans = $sync->preview();
+        } catch (\Throwable) {
+            $plans = [];
+        }
+
+        foreach ($plans as $plan) {
+            $applied = $state[$plan['zone']] ?? null;
+            $zones[] = [
+                'zone' => $plan['zone'],
+                'hosts' => $plan['hosts'],
+                'expression' => $plan['expression'],
+                'length' => $plan['length'],
+                'rules' => $plan['rules'],
+                'sources' => $plan['sources'],
+                'active' => is_array($applied) && ($applied['active'] ?? false) === true,
+                'applied_at' => is_array($applied) ? ($applied['applied_at'] ?? null) : null,
+                'current' => is_array($applied) && ($applied['hash'] ?? null) === $plan['hash'],
+            ];
+        }
+
+        return [
+            'zones' => $zones,
+            'user' => BypassRegistry::user(),
+            'edge_ttl' => Config::rulesEdgeTtl(),
+            'marketing' => Config::rulesBypassMarketing(),
+            'static' => Config::rulesStatic()['enabled'],
+        ];
     }
 
     /** @return array<string, mixed> */

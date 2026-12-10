@@ -159,6 +159,44 @@ final class Config
         return (bool) static::get('security.verify_bots', true);
     }
 
+    /** Seconds the edge keeps a cached HTML page (purges remove it sooner). */
+    public static function rulesEdgeTtl(): int
+    {
+        return max(60, (int) static::get('rules.edge_ttl', 7200));
+    }
+
+    /** Bypass the cache for requests with utm_* / gclid, so code reading them on the origin still runs. */
+    public static function rulesBypassMarketing(): bool
+    {
+        return (bool) static::get('rules.bypass_marketing', true);
+    }
+
+    /** Bypass documents that are not text/html or have cacheable=0. */
+    public static function rulesDocuments(): bool
+    {
+        return (bool) static::get('rules.documents', true);
+    }
+
+    public static function rulesDocumentsLimit(): int
+    {
+        return max(0, (int) static::get('rules.documents_limit', 200));
+    }
+
+    /** @return array{enabled: bool, edge_ttl: int, browser_ttl: int, extensions: list<string>} */
+    public static function rulesStatic(): array
+    {
+        $static = static::get('rules.static', []);
+        $static = is_array($static) ? $static : [];
+        $extensions = self::stringList($static['extensions'] ?? []);
+
+        return [
+            'enabled' => (bool) ($static['enabled'] ?? false),
+            'edge_ttl' => max(60, (int) ($static['edge_ttl'] ?? 2592000)),
+            'browser_ttl' => max(60, (int) ($static['browser_ttl'] ?? 86400)),
+            'extensions' => $extensions !== [] ? $extensions : ['css', 'js', 'mjs', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'woff', 'woff2', 'ttf'],
+        ];
+    }
+
     /** @return list<string> a list or a comma-separated string, trimmed, empties dropped */
     private static function stringList(mixed $value): array
     {

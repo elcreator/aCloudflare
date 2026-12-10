@@ -33,6 +33,7 @@
         .acf table { width: 100%; border-collapse: collapse; }
         .acf th, .acf td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef0f2; vertical-align: top; }
         .acf th { color: #52606d; font-weight: 600; }
+        .acf pre { white-space: pre-wrap; word-break: break-all; background: #f5f6f8; padding: 8px; border-radius: 4px; margin: 0 0 10px; }
         .acf code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
         .acf textarea, .acf input[type=text], .acf input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #c3c9d0; border-radius: 4px; }
         .acf textarea { min-height: 80px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
@@ -268,7 +269,80 @@
     </div>
 </section>
 
-@foreach (['rules', 'doctor', 'security', 'analytics'] as $tab)
+@php $rules = $d['rules']; @endphp
+<section class="acf-panel" data-acf-panel="rules" hidden>
+    <div class="acf-grid">
+        <div class="acf-card acf-wide">
+            <p>{{ $t('rules_intro', ['ttl' => $rules['edge_ttl']]) }}</p>
+            @if ($rules['marketing'])
+                <p class="acf-muted">{{ $t('rules_marketing') }}</p>
+            @endif
+            @if ($rules['static'])
+                <p class="acf-muted">{{ $t('rules_static') }}</p>
+            @endif
+            @if ($rules['zones'] === [])
+                <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+            @elseif ($manage)
+                <div class="acf-row">
+                    <button type="button" class="acf-btn acf-primary" data-acf-post="rules/apply">{{ $t('rules_apply') }}</button>
+                    <button type="button" class="acf-btn acf-danger" data-acf-rules-remove>{{ $t('rules_remove') }}</button>
+                </div>
+            @endif
+        </div>
+
+        @foreach ($rules['zones'] as $zone)
+            <div class="acf-card acf-wide" data-acf-rule-zone="{{ $zone['zone'] }}">
+                <h2>{{ $t('rules_zone', ['zone' => $zone['zone']]) }}</h2>
+                <p>
+                    <span class="acf-badge acf-{{ $zone['active'] ? 'yes' : 'no' }}">{{ $zone['active'] ? $t('rules_state_active') : $t('rules_state_inactive') }}</span>
+                    @if ($zone['applied_at'])
+                        <span class="acf-badge acf-{{ $zone['current'] ? 'yes' : 'unknown' }}">{{ $zone['current'] ? $t('rules_state_current') : $t('rules_state_outdated') }}</span>
+                        <span class="acf-muted">{{ $t('rules_applied_at', ['at' => $zone['applied_at']]) }}</span>
+                    @endif
+                </p>
+                <p class="acf-muted">{{ implode(', ', $zone['hosts']) }}</p>
+                <h2>{{ $t('rules_expression', ['length' => $zone['length']]) }}</h2>
+                <pre><code data-acf-expression>{{ $zone['expression'] }}</code></pre>
+                <h2>{{ $t('rules_sources') }}</h2>
+                <table>
+                    <thead><tr><th>{{ $t('rules_source') }}</th><th>{{ $t('rules_paths') }}</th><th>{{ $t('rules_cookies') }}</th><th>{{ $t('rules_query_params') }}</th></tr></thead>
+                    <tbody>
+                    @foreach ($zone['sources'] as $source => $entries)
+                        <tr>
+                            <td><code>{{ $source }}</code></td>
+                            <td>@foreach ($entries['paths'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                            <td>@foreach ($entries['cookies'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                            <td>@foreach ($entries['query_params'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+                <details><summary>{{ $t('rules_sent') }}</summary>
+                    <pre><code>{{ json_encode($zone['rules'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</code></pre>
+                </details>
+            </div>
+        @endforeach
+
+        <div class="acf-card acf-wide">
+            <h2>{{ $t('rules_user') }}</h2>
+            <p class="acf-muted">{{ $t('rules_user_hint') }}</p>
+            <form data-acf-form="rules/bypass">
+                <div class="acf-grid">
+                    @foreach (['paths', 'cookies', 'query_params'] as $kind)
+                        <label>{{ $t('rules_' . $kind) }}
+                            <textarea name="{{ $kind }}" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $rules['user'][$kind]) }}</textarea>
+                        </label>
+                    @endforeach
+                </div>
+                @if ($manage)
+                    <div class="acf-row"><button type="submit" class="acf-btn">{{ $t('page_save') }}</button></div>
+                @endif
+            </form>
+        </div>
+    </div>
+</section>
+
+@foreach (['doctor', 'security', 'analytics'] as $tab)
     <section class="acf-panel" data-acf-panel="{{ $tab }}" hidden>
         <div class="acf-card"><p class="acf-muted">{{ $t('page_tab_later') }}</p></div>
     </section>
@@ -276,6 +350,9 @@
 
 <script type="application/json" id="acf-i18n">{!! json_encode([
     'confirm_everything' => $t('page_confirm_everything'),
+    'confirm_rules_remove' => $t('rules_confirm_remove'),
+    'queued' => $t('rules_user_queued'),
+    'rules_failed' => $t('rules_failed'),
     'done' => $t('page_done'),
     'failed' => $t('page_failed'),
     'network' => $t('page_network_error'),
@@ -315,7 +392,8 @@
                 return;
             }
             var message = i18n.done;
-            if (json.failed) { message = i18n.failed; }
+            if (json.failed) { message = json.zones ? i18n.rules_failed : i18n.failed; }
+            if (json.queued) { message = i18n.queued; }
             try { sessionStorage.setItem(FLASH, message); } catch (e) {}
             if (done) { done(json); } else { location.reload(); }
         }).catch(function () { show(i18n.network, 'error'); });
@@ -327,13 +405,21 @@
         return data;
     }
 
+    function openTab(tab) {
+        var name = tab.getAttribute('data-acf-tab');
+        document.querySelectorAll('[data-acf-tab]').forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+        document.querySelectorAll('[data-acf-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-acf-panel') !== name; });
+        try { sessionStorage.setItem('acf-tab', name); } catch (e) {}
+    }
+
     document.querySelectorAll('[data-acf-tab]').forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            var name = tab.getAttribute('data-acf-tab');
-            document.querySelectorAll('[data-acf-tab]').forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
-            document.querySelectorAll('[data-acf-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-acf-panel') !== name; });
-        });
+        tab.addEventListener('click', function () { openTab(tab); });
     });
+
+    try {
+        var remembered = document.querySelector('[data-acf-tab="' + sessionStorage.getItem('acf-tab') + '"]');
+        if (remembered) { openTab(remembered); }
+    } catch (e) {}
 
     document.querySelectorAll('[data-acf-form]').forEach(function (form) {
         form.addEventListener('submit', function (event) {
@@ -349,6 +435,12 @@
     document.querySelectorAll('[data-acf-everything]').forEach(function (button) {
         button.addEventListener('click', function () {
             if (window.confirm(i18n.confirm_everything)) { post('purge-everything', { confirm: '1' }); }
+        });
+    });
+
+    document.querySelectorAll('[data-acf-rules-remove]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            if (window.confirm(i18n.confirm_rules_remove)) { post('rules/remove', { confirm: '1' }); }
         });
     });
 

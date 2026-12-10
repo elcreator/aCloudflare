@@ -24,21 +24,6 @@ const ACF_CSRF = 'csrf-test-token-0123456789';
 const ACF_ZONE = '11111111111111111111111111111111';
 const ACF_TOKEN = 'cf-secret-token-ABCDEFGHIJKLMNOP';
 
-/** A Blade view factory reading the package's views, compiled into a temp dir. */
-function acfViews(AcfTestApp $app): void
-{
-    $files = new Illuminate\Filesystem\Filesystem();
-    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, acfTempDir());
-    $resolver = new Illuminate\View\Engines\EngineResolver();
-    $resolver->register('blade', static fn () => new Illuminate\View\Engines\CompilerEngine($compiler, $files));
-    $resolver->register('php', static fn () => new Illuminate\View\Engines\PhpEngine($files));
-    $factory = new Illuminate\View\Factory($resolver, new Illuminate\View\FileViewFinder($files, []), $app->make('events'));
-    $factory->setContainer($app);
-    $factory->addNamespace('aCloudflare', dirname(__DIR__, 2) . '/views');
-    $app->instance('view', $factory);
-    $app->instance(Illuminate\Contracts\View\Factory::class, $factory);
-}
-
 function acfPost(string $path, array $data = [], ?string $csrf = ACF_CSRF): Request
 {
     $server = $csrf !== null ? ['HTTP_X_CSRF_TOKEN' => $csrf] : [];
