@@ -202,7 +202,7 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   (`mode: unblock` for lifts, source `expire` from the command).
 - **Policy guard** (`Edge\Policy::refusal`, also run inside the job): invalid, `no_ranges` (fail closed),
   `cloudflare`, `private` (priv/reserved; documentation ranges pass, tests use them), `server` (SERVER_ADDR,
-  LOCAL_ADDR, host name addresses, `security.server_ips`), `allowlist`, `good_bot` (signals verified bot, or
+  LOCAL_ADDR, host name addresses, `security.server_ips`), `allowlist`, `good_bot` (signals verified bot: aAnalytics v1 `actorScore()['verified_bot']` is the crawler's name or '', or
   forward-confirmed rDNS under `BOT_SUFFIXES` when `verify_bots`; no DNS on the listener path).
 - **Threat listeners** never call Cloudflare: `ThreatDetected` (observe ignored) -> suggestion, or a queued
   `ip_action` place (key `acloudflare:ip:place:<ip>`); `ThreatCleared` -> forget the suggestion, queue a lift
@@ -262,12 +262,14 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   last totals query was refused. Every value through `Widget::esc()` (= `escape_html_and_tags()`, core 3.5.8+, else
   the same escaping); markup carries no brackets/braces/style/script (re-parsed by the manager).
 - **edgeStats**: `$host` -> its zone (unknown hosts get the default zone), null sums every mapped zone; <= 72 h hourly rows
-  (hours rounded out), else daily rows (UTC days). Answers cached in acf_state `analytics_ranges` (30 kept); on a miss
+  (hours rounded out), else daily rows (UTC days); `$to` is exclusive in both (daily `dateTo` = the day before a
+  midnight `$to`). Answers cached in acf_state `analytics_ranges` (30 kept); on a miss
   Cloudflare is asked only in console/manager (`IN_MANAGER_MODE`, `runningInConsole`) - else null. Shape: see docblock;
   `page_views` (not `requests`) compares with human pageviews.
 - **Analytics tab** (`Dashboard::analytics`, no API call): totals, cache ratio by path group, daily bars with purge
   annotations from `acf_purge_jobs` (done rows), human pageviews vs edge page views only when `aanalytics.signals` is
-  bound (`Signals::humanPageviews`), RUM per zone. POST `/analytics/refresh` (`zone?`), `/analytics/rum` (`zone`,
+  bound (`Signals::humanPageviews` over `today - (N-1) days .. now`: aAnalytics counts every local day the range
+  touches, both ends included), RUM per zone. POST `/analytics/refresh` (`zone?`), `/analytics/rum` (`zone`,
   `enabled` 1/0). RUM (`Analytics\WebAnalytics`) is account-level (`accounts/<id>/rum/site_info`, account from
   `GET zones/<id>`), not probed; an auth refusal is stored as `read_only` in acf_state `web_analytics`. "Keep one beacon"
   shows when `Signals::vitalsSummary()` returns an array. Endpoints UNVERIFIED.

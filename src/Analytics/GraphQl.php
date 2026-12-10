@@ -217,7 +217,9 @@ final class GraphQl
 
         $variables = $hourly
             ? ['since' => gmdate('Y-m-d\TH:00:00\Z', $start), 'until' => gmdate('Y-m-d\TH:00:00\Z', (int) (ceil($end / 3600) * 3600))]
-            : ['dateFrom' => gmdate('Y-m-d', $start), 'dateTo' => gmdate('Y-m-d', $end)];
+            // `$to` is exclusive, as in the hourly `datetime_lt`: a range ending at midnight UTC
+            // does not take in the day that starts there.
+            : ['dateFrom' => gmdate('Y-m-d', $start), 'dateTo' => gmdate('Y-m-d', $end - 1)];
 
         $cache = State::get(self::RANGES_STATE, []);
         $cache = is_array($cache) ? $cache : [];

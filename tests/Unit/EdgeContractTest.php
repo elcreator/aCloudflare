@@ -162,6 +162,9 @@ it('degrades without errors when aanalytics.signals is absent, old, broken or pr
     'present' => [fn () => new AcfFakeSignals(1, ['score' => 12]), ['score' => 12], false],
     'present, verified bot' => [fn () => new AcfFakeSignals(1, ['class' => 'good_bot']), ['class' => 'good_bot'], true],
     'newer' => [fn () => new AcfFakeSignals(2, ['verified_bot' => true]), ['verified_bot' => true], true],
+    // aAnalytics v1's real shape: the crawler's name, '' when unverified.
+    'aAnalytics v1, verified crawler' => [fn () => new AcfFakeSignals(1, ['score' => 0, 'verified_bot' => 'Googlebot']), ['score' => 0, 'verified_bot' => 'Googlebot'], true],
+    'aAnalytics v1, not verified' => [fn () => new AcfFakeSignals(1, ['score' => 40, 'verified_bot' => '']), ['score' => 40, 'verified_bot' => ''], false],
     'old version' => [fn () => new AcfFakeSignals(0, ['verified_bot' => true]), null, false],
     'broken' => [fn () => new AcfFakeSignals(1, null, true), null, false],
     'not resolvable' => [fn () => throw new RuntimeException('no'), null, false],
