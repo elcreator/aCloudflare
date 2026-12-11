@@ -11,13 +11,17 @@ notes, kept outside git; when it is absent, the code, its docblocks and this fil
 config/aCloudflare.php       merged under cms.settings.aCloudflare (site override: core/custom/config/cms/settings/aCloudflare.php)
 database/migrations/         acf_purge_jobs, acf_ip_actions, acf_state; permissions acloudflare, acloudflare_manage
 lang/en/global.php           the only locale; other locales are produced by a translator afterwards
-views/                       page.blade.php (placeholder), denied.blade.php
+views/                       page.blade.php (module page, plain Blade + inline JS; evo-ui assets only when present), denied.blade.php
 src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here.
                              Calls Support\EdgeEnvironment::boot() (real visitor IP + scheme)
 resources/cloudflare-ips.php bundled Cloudflare ranges (fallback for core/custom/config/aCloudflare/ips.php)
-src/aCloudflareServiceProvider   register(): config + task type. boot(): migrations/lang/views, sTask worker, module
+src/aCloudflareServiceProvider   register(): config + task type. boot(): migrations/lang/views, sTask worker, listeners, eMCP, module
 src/Http/routes.php          module routes (relative to the module group; `mgr` middleware already applied)
-src/Http/Controllers/        PageController (placeholder page)
+src/Http/Controllers/        Controller (CSRF + JSON envelope), PageController (page), ApiController (JSON endpoints)
+src/Manager/                 Actions (every page/agent action behind its permission), Dashboard (page data, no API
+                             call), ActionException (refusal + HTTP status), Ui (evo-ui detection, `$evoUi` test seam)
+src/Mcp/                     Operations (plain, tested), Registration (soft eMCP registration), ToolProvider,
+                             CloudflareTool + Tools/ (StatusTool, PurgeTool): only eMCP ever loads these
 src/Queue/                   Dispatcher, Queue, SystemQueue (CMS task queue), STaskQueue (sTask), Job, Jobs
 src/Console/JobHandler       the `acloudflare.job` system task handler (file-guarded on the core interface)
 src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask exists)
@@ -138,6 +142,22 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `class_exists` + `Schema::hasTable`, asked on the first event. sSeo/aDataForSeo/aIMage event names are proposals,
   not confirmed upstream hooks; sCommerce payload shapes are read defensively and unverified.
 - **`aCloudflare.Purged`** payload: `{host, urls: list, all: bool, reason (comma-joined), at: ATOM}`, one per host.
+- **Manager page / HTTP contract** (routes relative to the module group): `GET /` page, `GET /status`,
+  POST `/purge` (`urls` text|list + `host`, or `document`), `/purge-everything` (`confirm`=1, also clears
+  `layout_change_pending`), `/layout/dismiss`, `/token` (`token`), `/token/check` (calls Cloudflare), `/zones`
+  (`zones[siteKey]` + `default`; missing `default` keeps the current one; '' = inherit the default; stored keys that
+  are not discovered sites survive; the form shows `ZoneMap::stored()` ids, never the inherited default as a value), `/realip` (`enabled`). Answers
+  `{ok:true,...}` or `{ok:false,error,message[,errors]}` with 403 forbidden / 419 csrf / 422 invalid|nothing / 500 store.
+  `acloudflare` = look, `acloudflare_manage` = every POST. The controllers check the CSRF token themselves
+  (`X-CSRF-TOKEN` or `_token` vs `$_SESSION['_token']`, fail closed): core `VerifyCsrfToken` fails closed only from 3.5.8.
+  Manual purges go through `Purger::purge($requests, true)`; an empty outcome list is 422 `nothing`, a refused
+  purge is `ok:true` with `failed > 0`. The page is server-rendered; JS posts and reloads (flash in sessionStorage).
+  Base URL = path only (`getBaseUrl() . getPathInfo()`): behind Flexible SSL the origin sees http. Views translate through `$t('key')` (= `Lang::get`), which SupportTest scans.
+- **eMCP** (`Mcp\Registration::register()` from `boot()`, not gated on the backend): needs `mcp.enabled`, the
+  contract interface and the registry class (names as strings). `cloudflare.status` (read-only, cached check only,
+  no paths/token) and `cloudflare.purge` (`WritesSite`; `urls` + `host` or `document`; no Purge Everything). Rights
+  come from `evo()->hasPermission()` under eMCP's runAs session. Tests must never define the real eMCP names
+  (ProviderTest asserts they are absent): the fake registry uses test-only names through the seams.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
   `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted. Console detection
@@ -154,7 +174,9 @@ EVO_CORE_PATH_TEST=<core with dev deps> php $EVO_CORE_PATH_TEST/vendor/pestphp/p
 Run it from the package directory (phpunit.xml is found from the cwd). Never run composer in the CMS checkout.
 `tests/bootstrap.php` stubs `evo()` (`AcfTestCore`) and the application (`AcfTestApp`, records
 `registerRoutingModule`); `tests/helpers.php` has `acfReset()` (fresh app, empty tables) and the minimal core tables.
-`SupportTest` checks that every `aCloudflare::global.*` key used in `src/`, `views/` and migrations exists in `lang/en`.
+`SupportTest` checks that every `aCloudflare::global.*` / `Lang::get('…')` / `$t('…')` key used in `src/`, `views/` and
+migrations exists in `lang/en` (dynamic `tab_*`, `feature_*`, `state_*` keys: ManagerTest). `acfViews($app)` (ManagerTest)
+builds a Blade factory to render the page.
 
 ## Conventions
 

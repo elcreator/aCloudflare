@@ -1,0 +1,371 @@
+<?php
+
+namespace Elcreator\aCloudflare\Manager;
+
+use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Listeners\DocumentEvents;
+use Elcreator\aCloudflare\Purge\Purger;
+use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Support\EdgeSettings;
+use Elcreator\aCloudflare\Support\Lang;
+use Elcreator\aCloudflare\Support\State;
+use Elcreator\aCloudflare\Support\TokenStore;
+use Elcreator\aCloudflare\Support\WhatSiteSees;
+use Elcreator\aCloudflare\Zones\ZoneMap;
+use Illuminate\Container\Container;
+use RuntimeException;
+
+/**
+ * Everything the module page and the eMCP tools may do, each behind its permission:
+ * `acloudflare` to look, `acloudflare_manage` to purge or change anything. The page controllers
+ * and the agent tools are thin mappings onto these methods, so both get the same rules.
+ *
+ * Permissions are asked of `evo()->hasPermission()`, i.e. the manager session (eMCP runs a call
+ * as the token owner's session).
+ */
+final class Actions
+{
+    public const VIEW = 'acloudflare';
+
+    public const MANAGE = 'acloudflare_manage';
+
+    /** URLs one manual purge may name; more is a mistake, not a purge (use Purge Everything). */
+    public const MAX_URLS = 500;
+
+    private TokenStore $tokens;
+
+    private ZoneMap $zones;
+
+    public function __construct(?TokenStore $tokens = null, ?ZoneMap $zones = null, private ?Purger $purger = null)
+    {
+        $this->tokens = $tokens ?? self::resolve(TokenStore::class);
+        $this->zones = $zones ?? self::resolve(ZoneMap::class);
+    }
+
+    public static function may(string $permission): bool
+    {
+        try {
+            return function_exists('evo') && (bool) evo()->hasPermission($permission);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @throws ActionException */
+    public function authorize(string $permission): void
+    {
+        if (!self::may($permission)) {
+            throw ActionException::forbidden();
+        }
+    }
+
+    /**
+     * What the page shows. Never calls Cloudflare: the token check is the cached one.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function status(int $jobs = 20): array
+    {
+        $this->authorize(self::VIEW);
+
+        return Dashboard::build($this->tokens, $this->zones, $jobs) + ['may_manage' => self::may(self::MANAGE)];
+    }
+
+    /**
+     * Purge URLs (absolute, or paths on the site / on `$host`) now, ignoring the merge window.
+     *
+     * @param mixed $urls a list, or text with one URL per line (any whitespace separates)
+     * @return array{outcomes: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function purgeUrls(mixed $urls, ?string $host = null, string $reason = 'manager'): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $list = self::parseUrls($urls);
+        $host = self::parseHost($host);
+
+        return $this->send([['reason' => $reason, 'host' => $host, 'urls' => $list]]);
+    }
+
+    /**
+     * Purge one document's URL now.
+     *
+     * @return array{outcomes: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function purgeDocument(mixed $id, string $reason = 'manager'): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $id = is_scalar($id) && preg_match('/^\d+$/', trim((string) $id)) ? (int) $id : 0;
+
+        if ($id <= 0) {
+            throw ActionException::invalid(['document' => Lang::get('purge_document_invalid')]);
+        }
+
+        $url = (new UrlBuilder())->forDocument($id);
+
+        if ($url === null) {
+            throw ActionException::invalid(['document' => Lang::get('cli_doc_no_url', ['id' => $id])]);
+        }
+
+        return $this->send([['reason' => $reason, 'document_id' => $id, 'urls' => [$url]]]);
+    }
+
+    /**
+     * Purge Everything in every mapped zone, or in the zone of `$host`. Answers a pending
+     * "layout changed" prompt too.
+     *
+     * @return array{outcomes: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function purgeEverything(?string $host = null, string $reason = 'manager'): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $result = $this->send([['reason' => $reason, 'host' => self::parseHost($host), 'everything' => true]]);
+        State::forget(DocumentEvents::STATE_LAYOUT_PENDING);
+
+        return $result;
+    }
+
+    /** @throws ActionException */
+    public function dismissLayoutPending(): void
+    {
+        $this->authorize(self::MANAGE);
+        State::forget(DocumentEvents::STATE_LAYOUT_PENDING);
+    }
+
+    /**
+     * Write the token to `token.file` (mode 600) and drop the cached check. The answer carries
+     * only the masked form.
+     *
+     * @return array<string, mixed> the new token block of the page
+     * @throws ActionException
+     */
+    public function saveToken(mixed $token): array
+    {
+        $this->authorize(self::MANAGE);
+
+        if (!is_string($token) || trim($token) === '') {
+            throw ActionException::invalid(['token' => Lang::get('token_invalid_format')]);
+        }
+
+        try {
+            $this->tokens->save($token);
+        } catch (RuntimeException $e) {
+            throw ActionException::invalid(['token' => $e->getMessage()]);
+        }
+
+        (new TokenCheck($this->tokens, $this->zones))->forget();
+
+        return Dashboard::token($this->tokens);
+    }
+
+    /**
+     * Verify the token and probe its permissions now (calls Cloudflare).
+     *
+     * @return array<string, mixed>|null the check as the page shows it
+     * @throws ActionException
+     */
+    public function checkToken(): ?array
+    {
+        $this->authorize(self::MANAGE);
+
+        return Dashboard::check((new TokenCheck($this->tokens, $this->zones))->run());
+    }
+
+    /**
+     * Replace the zone map. Keys must be sites the map knows; ids are 32 hex characters or empty.
+     *
+     * @param mixed $zones site key => zone id
+     * @param mixed $default zone id for unmapped hosts; null keeps the current one
+     * @return list<array{key: string, hosts: list<string>, zone_id: string, explicit: string}>
+     * @throws ActionException
+     */
+    public function saveZones(mixed $zones, mixed $default = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $stored = $this->zones->stored();
+        // Not posted: keep the default the map has.
+        $default ??= $stored['default'];
+
+        $zones = is_array($zones) ? $zones : [];
+        $known = array_column($this->zones->sites(), 'key');
+        $errors = [];
+        $clean = [];
+
+        foreach ($zones as $key => $zone) {
+            if (!in_array((string) $key, $known, true)) {
+                $errors['zones.' . $key] = Lang::get('zones_unknown_site', ['site' => (string) $key]);
+                continue;
+            }
+
+            if (!self::zoneIdOk($zone)) {
+                $errors['zones.' . $key] = Lang::get('zones_invalid_id');
+                continue;
+            }
+
+            $clean[(string) $key] = strtolower(trim((string) $zone));
+        }
+
+        if (!self::zoneIdOk($default)) {
+            $errors['default'] = Lang::get('zones_invalid_id');
+        }
+
+        if ($errors !== []) {
+            throw ActionException::invalid($errors);
+        }
+
+        // Hand-written keys the page does not list (extra hosts) survive a save from the page.
+        foreach ($stored['zones'] as $key => $zone) {
+            if (!in_array((string) $key, $known, true)) {
+                $clean[(string) $key] = $zone;
+            }
+        }
+
+        try {
+            $this->zones->save($clean, strtolower(trim((string) $default)));
+        } catch (RuntimeException) {
+            throw new ActionException('store', Lang::get('zones_write_failed'), 500);
+        }
+
+        (new TokenCheck($this->tokens, $this->zones))->forget();
+
+        return Dashboard::zoneEntries($this->zones);
+    }
+
+    /**
+     * Turn the real visitor IP override on or off (core/custom/config/aCloudflare/realip.php).
+     *
+     * @return array<string, mixed> what the site sees after the change
+     * @throws ActionException
+     */
+    public function setRealIp(mixed $enabled): array
+    {
+        $this->authorize(self::MANAGE);
+
+        try {
+            EdgeSettings::setEnabled(filter_var($enabled, FILTER_VALIDATE_BOOLEAN));
+        } catch (RuntimeException) {
+            throw new ActionException('store', Lang::get('realip_write_failed'), 500);
+        }
+
+        return WhatSiteSees::current();
+    }
+
+    /**
+     * @param list<array<string, mixed>> $requests
+     * @return array{outcomes: list<array<string, mixed>>, failed: int}
+     */
+    private function send(array $requests): array
+    {
+        $purger = $this->purger ?? self::resolve(Purger::class);
+        $outcomes = $purger->purge($requests, true);
+
+        if ($outcomes === []) {
+            throw new ActionException('nothing', Lang::get('cli_nothing_purged'), 422);
+        }
+
+        $failed = count(array_filter($outcomes, static fn (array $o) => $o['status'] === 'failed'));
+
+        return ['outcomes' => $outcomes, 'failed' => $failed];
+    }
+
+    /**
+     * @return list<string>
+     * @throws ActionException
+     */
+    public static function parseUrls(mixed $input): array
+    {
+        if (is_string($input)) {
+            $input = preg_split('/\s+/', $input) ?: [];
+        }
+
+        if (!is_array($input)) {
+            throw ActionException::invalid(['urls' => Lang::get('purge_urls_required')]);
+        }
+
+        $urls = [];
+
+        foreach ($input as $url) {
+            if (!is_scalar($url)) {
+                throw ActionException::invalid(['urls' => Lang::get('purge_url_invalid', ['url' => '?'])]);
+            }
+
+            $url = trim((string) $url);
+
+            if ($url === '') {
+                continue;
+            }
+
+            if (!preg_match('#^(/|https?://[^/\s?\#]+)#i', $url) || preg_match('/[\x00-\x20\x7f]/', $url)) {
+                throw ActionException::invalid(['urls' => Lang::get('purge_url_invalid', ['url' => mb_substr($url, 0, 200)])]);
+            }
+
+            $urls[] = $url;
+        }
+
+        $urls = array_values(array_unique($urls));
+
+        if ($urls === []) {
+            throw ActionException::invalid(['urls' => Lang::get('purge_urls_required')]);
+        }
+
+        if (count($urls) > self::MAX_URLS) {
+            throw ActionException::invalid(['urls' => Lang::get('purge_too_many', ['max' => self::MAX_URLS])]);
+        }
+
+        return $urls;
+    }
+
+    /** @throws ActionException */
+    private static function parseHost(mixed $host): ?string
+    {
+        if ($host === null || $host === '') {
+            return null;
+        }
+
+        $clean = is_string($host) ? ZoneMap::host($host) : '';
+
+        if ($clean === '' || !preg_match('/^[a-z0-9.-]+$/', $clean)) {
+            throw ActionException::invalid(['host' => Lang::get('purge_host_invalid')]);
+        }
+
+        return $clean;
+    }
+
+    private static function zoneIdOk(mixed $zone): bool
+    {
+        if (!is_scalar($zone) && $zone !== null) {
+            return false;
+        }
+
+        $zone = trim((string) $zone);
+
+        return $zone === '' || (bool) preg_match('/^[a-f0-9]{32}$/i', $zone);
+    }
+
+    /**
+     * @template T
+     * @param class-string<T> $class
+     * @return T
+     */
+    private static function resolve(string $class): object
+    {
+        try {
+            $container = Container::getInstance();
+
+            if ($container->bound($class)) {
+                return $container->make($class);
+            }
+        } catch (\Throwable) {
+            // No container: a plain instance below.
+        }
+
+        return new $class();
+    }
+}

@@ -70,5 +70,7 @@ return [
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,
+        // The eMCP server the tools join.
+        'server' => 'content',
     ],
 ];

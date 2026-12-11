@@ -43,7 +43,9 @@ it('ships only the English locale, with every key used by the code', function ()
         $source = (string) file_get_contents((string) $file);
         preg_match_all("/aCloudflare::global\\.([a-z0-9_]+)/", $source, $full);
         preg_match_all("/Lang::get\\('([a-z0-9_]+)'/", $source, $short);
-        $used = [...$used, ...$full[1], ...$short[1]];
+        // Views translate through a `$t('key')` closure over Lang::get.
+        preg_match_all('/\$t\(\'([a-z0-9_]+)\'\s*[,)]/', $source, $view);
+        $used = [...$used, ...$full[1], ...$short[1], ...$view[1]];
     }
 
     expect(array_values(array_diff(array_unique($used), array_keys($english))))->toBe([]);
