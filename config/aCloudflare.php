@@ -50,8 +50,9 @@ return [
     ],
 
     'purge' => [
-        // Base for purge URLs built from paths, e.g. 'https://example.com/'. Empty: EVO_SITE_URL, which
-        // in a console process (artisan, workers) is http://localhost/ or the first host over http.
+        // Base for purge URLs built from paths, e.g. 'https://example.com/'; full URLs the CMS built on
+        // localhost are moved onto it too. Empty: EVO_SITE_URL, which in a console process (artisan,
+        // workers) is http://localhost/ or the first host over http (localhost URLs are never sent).
         'site_url' => '',
         // Seconds: a zone purged less than this long ago gets its next URLs queued and sent in one
         // merged call (by the next purge after the window, or the queue). 0 sends every flush at once.

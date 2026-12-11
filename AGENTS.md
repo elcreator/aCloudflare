@@ -60,7 +60,12 @@ src/Redirects/               Sources (package list, sSeo s_redirects, move log, 
 src/Console/RedirectsCommand cloudflare:redirects --preview|--apply [--queue]|--remove [--zone=]
 src/Origin/                  Snippets (nginx, Apache, firewall + refresh script + timer, AOP: text only), CertificateCheck
 src/Console/ServerCommand    cloudflare:server --nginx|--apache|--firewall[=nftables|ufw|iptables]|--aop (prints only)
+src/Console/DemoCommand      cloudflare:demo --seed [--force] (throwaway sites only: simulator on, sample data)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
+ci/                          shared Evo plugin pipeline copied from aMount (only plugin.env, smoke-extra.sh and the demo
+                             files differ): compose.yaml (test|build|serve, image acloudflare-ci:local, project
+                             acloudflare-ci), compose.demo.yaml + demo.sh (project acloudflare-demo, port 8081)
+.github/                     workflows ci.yml (unit + install/smoke + eMCP tools) and build.yml (zip, GHCR images)
 ```
 
 ## Facts and traps
@@ -334,7 +339,7 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   touching rules, and only handles 80/443. Doctor items may carry `snippet` (nginx | apache | firewall | aop);
   `Dashboard::doctor()['snippets']` renders those for the page (`<details>`), the CLI prints the command.
   `Origin\CertificateCheck` runs inside `network()` (a click), never `local()`: source seam
-  `aCloudflare.origin.certificate` (`fn(host): PEM|parsed array|null`; tests/helpers binds a null source), default
+  `aCloudflare.origin.certificate` (`fn(host): PEM|parsed array|null`; tests/acf-helpers.php binds a null source), default
   `origin.certificate_file` or a TLS handshake to `origin.tls_address` with SNI. SSL mode from the stored doctor report.
   `network()` also adds `OriginCheck::images()` (keys `images:<zone>`, `images_quota`; folder scan, so never on render).
 - **Redirects at the edge** (`Redirects\RedirectSync`, phase `http_request_dynamic_redirect`, one rule per redirect,
@@ -367,6 +372,23 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `/redirects/suggestion/accept` (`path`, `target`, `status`), `/redirects/suggestion/dismiss` (`path`). List changes
   queue `redirects_sync` (key `acloudflare:redirects`) once redirect state exists. TokenCheck probes `single_redirect`
   (GET of the phase entrypoint, 404 = granted), feature `redirects`.
+- **Loopback URLs**: `UrlBuilder::absolute()` moves a full URL on localhost/127.x onto `purge.site_url` when that pins
+  a non-local origin (console `makeUrl(full)` = http://localhost/..., the demo on localhost:8081); without the pin they
+  are still dropped with a log line.
+- **Demo** (`cloudflare:demo --seed`): writes the whole site override `core/custom/config/cms/settings/aCloudflare.php`
+  (keeps other keys; sets `api.fake_api`, `token.file` = core/custom/acloudflare/demo-token when none, `purge.site_url`
+  = https://example.com/ when empty, `queue.driver` = system), clears the core config snapshot
+  (`EnvCacheLoader::invalidate`, 3.5.9+; config is cached in core/storage/cache/env.php, so a written override is
+  invisible to other processes until then), maps `FakeCloudflare::ZONE_ID` (any other id answers 7003), turns real IP
+  on, writes journal rows / places IP rules through `IpActions` / adds suggestions, then runs token check, doctor and
+  analytics through the simulator. Refuses when a token exists and the real API is on, unless `--force`. Seeded ids in
+  acf_state `demo_seed`; a re-run deletes only those (IP rows by the documentation IPs). FakeCloudflare keeps nothing
+  between requests: rules/IP rules "exist" only in acf_state and our tables.
+- **Docker/CI**: `docker.exe compose -f ci/compose.yaml run --rm test|build`, `bash ci/demo.sh` (curl checks used for
+  C15: login, module page, document save via AJAX `a=5` in the body creates a `doc_save` row, spoofed
+  `X-Forwarded-For`/`CF-Connecting-IP` from a non-Cloudflare peer leaves "Visitor IP now" unchanged). The manager
+  needs `Accept-Language`, and POSTs need `Origin`/`Referer` (core CSRF referer check). A full CMS build carries sTask
+  in core/vendor (ProviderTest allows it). `.sh` files are committed mode 755, LF.
 - **Blade**: never mix `@php(...)` with `@php ... @endphp` blocks in one view (the inline form then swallows the file).
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
@@ -384,9 +406,9 @@ EVO_CORE_PATH_TEST=<core with dev deps> php $EVO_CORE_PATH_TEST/vendor/pestphp/p
 
 Run it from the package directory (phpunit.xml is found from the cwd). Never run composer in the CMS checkout.
 `tests/bootstrap.php` stubs `evo()` (`AcfTestCore`) and the application (`AcfTestApp`, records
-`registerRoutingModule`); `tests/helpers.php` has `acfReset()` (fresh app, empty tables) and the minimal core tables.
+`registerRoutingModule`); `tests/acf-helpers.php` (not `helpers.php`: Pest auto-loads `tests/Helpers.php`, which a case-insensitive Docker bind mount matches, and the functions would be declared twice) has `acfReset()` (fresh app, empty tables) and the minimal core tables.
 `SupportTest` checks that every `aCloudflare::global.*` / `Lang::get('…')` / `$t('…')` key used in `src/`, `views/` and
-migrations exists in `lang/en` (dynamic `tab_*`, `feature_*`, `state_*` keys: ManagerTest). `acfViews($app)` (helpers.php)
+migrations exists in `lang/en` (dynamic `tab_*`, `feature_*`, `state_*` keys: ManagerTest). `acfViews($app)` (acf-helpers.php)
 builds a Blade factory to render the page.
 
 ## Conventions

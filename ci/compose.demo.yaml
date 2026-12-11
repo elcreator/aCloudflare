@@ -1,0 +1,21 @@
+# The demo stack: the CMS with aCloudflare installed (ci/compose.yaml's `serve`),
+# seeded by `artisan cloudflare:demo --seed` with a zone map, purge history, IP
+# actions and suggestions. Cloudflare itself is simulated in-process
+# (`api.fake_api`, Api\FakeCloudflare), so the module page, purges, rules and the
+# doctor all work without network access or a real token.
+#
+#   ci/demo.sh                                           build, start, seed, print URLs
+#   docker.exe compose -f ci/compose.demo.yaml down -v   throw it all away
+#
+# CMS:  http://localhost:8081/manager/   admin / Passw0rd123
+
+name: acloudflare-demo
+
+services:
+  serve:
+    extends:
+      file: compose.yaml
+      service: serve
+
+volumes:
+  composer-cache:

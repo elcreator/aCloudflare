@@ -77,12 +77,14 @@ it('boots in the console too, where it would register the sTask worker', functio
     expect($this->app->modules)->toHaveCount(1);
 });
 
-it('loads without sMultisite, sTask and eMCP', function () {
+it('loads without sMultisite and eMCP, with or without sTask', function () {
+    // A full CMS build (ci/) may carry sTask in core/vendor; the suite's own core does not.
+    $sTask = class_exists('Seiger\sTask\Workers\BaseWorker');
+
     expect(class_exists('Seiger\sMultisite\sMultisiteServiceProvider'))->toBeFalse()
-        ->and(class_exists('Seiger\sTask\Workers\BaseWorker'))->toBeFalse()
         ->and(interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider'))->toBeFalse()
         // The sTask worker is file-guarded: without sTask the class simply does not exist.
-        ->and(class_exists('Elcreator\aCloudflare\Workers\JobWorker'))->toBeFalse();
+        ->and(class_exists('Elcreator\aCloudflare\Workers\JobWorker'))->toBe($sTask);
 
     $provider = new aCloudflareServiceProvider($this->app);
     $provider->register();
@@ -152,6 +154,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
             \Elcreator\aCloudflare\Console\RedirectsCommand::class,
             \Elcreator\aCloudflare\Console\DoctorCommand::class,
             \Elcreator\aCloudflare\Console\ServerCommand::class,
+            \Elcreator\aCloudflare\Console\DemoCommand::class,
         ])
         ->and(\Elcreator\aCloudflare\Queue\Jobs::has('rules_sync'))->toBeTrue()
         ->and(\Elcreator\aCloudflare\Queue\Jobs::has('ip_action'))->toBeTrue()
