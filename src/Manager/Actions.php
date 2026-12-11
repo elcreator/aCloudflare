@@ -2,6 +2,8 @@
 
 namespace Elcreator\aCloudflare\Manager;
 
+use Elcreator\aCloudflare\Analytics\GraphQl;
+use Elcreator\aCloudflare\Analytics\WebAnalytics;
 use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Doctor\OriginCheck;
 use Elcreator\aCloudflare\Doctor\TemplateScan;
@@ -456,6 +458,75 @@ final class Actions
         State::put(Dashboard::TEMPLATE_SCAN, $scan);
 
         return $scan;
+    }
+
+    /**
+     * Fetch the GraphQL Analytics figures of every mapped zone (or one) now and store them.
+     *
+     * @return array{zones: list<array<string, mixed>>, analytics: array<string, mixed>}
+     * @throws ActionException
+     */
+    public function refreshAnalytics(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $zone = self::parseZone($zone);
+
+        if ($this->zones->zoneIds() === []) {
+            throw new ActionException('nothing', Lang::get('rules_no_zone'), 422);
+        }
+
+        $results = $this->graphql()->refresh($zone, true);
+
+        return ['zones' => $results, 'analytics' => Dashboard::analytics($this->zones)];
+    }
+
+    /**
+     * Turn Cloudflare Web Analytics (automatic RUM beacon) on or off for a zone.
+     *
+     * @return array<string, mixed> outcome with `status` enabled|disabled|read_only|failed
+     * @throws ActionException
+     */
+    public function setWebAnalytics(mixed $zone, mixed $enabled): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $zone = self::parseZone($zone);
+
+        if ($zone === null) {
+            throw ActionException::invalid(['zone' => Lang::get('zones_invalid_id')]);
+        }
+
+        $on = filter_var($enabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        if ($on === null) {
+            throw ActionException::invalid(['enabled' => Lang::get('analytics_rum_invalid')]);
+        }
+
+        try {
+            $web = self::bound(WebAnalytics::class) ?? new WebAnalytics(null, $this->zones, $this->tokens);
+
+            return $web->toggle($zone, $on) + ['vitals' => WebAnalytics::aAnalyticsCollectsVitals()];
+        } catch (\InvalidArgumentException) {
+            throw ActionException::invalid(['zone' => Lang::get('doctor_invalid_zone')]);
+        }
+    }
+
+    private function graphql(): GraphQl
+    {
+        return self::bound(GraphQl::class) ?? new GraphQl(null, $this->zones, $this->tokens);
+    }
+
+    /** A test seam: the container's instance when one is bound. */
+    private static function bound(string $class): ?object
+    {
+        try {
+            $container = Container::getInstance();
+
+            return $container->bound($class) ? $container->make($class) : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function doctorFor(): ZoneDoctor

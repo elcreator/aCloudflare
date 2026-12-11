@@ -454,11 +454,161 @@
     </div>
 </section>
 
-@foreach (['security', 'analytics'] as $tab)
-    <section class="acf-panel" data-acf-panel="{{ $tab }}" hidden>
-        <div class="acf-card"><p class="acf-muted">{{ $t('page_tab_later') }}</p></div>
-    </section>
-@endforeach
+<section class="acf-panel" data-acf-panel="security" hidden>
+    <div class="acf-card"><p class="acf-muted">{{ $t('page_tab_later') }}</p></div>
+</section>
+
+@php
+    $an = $d['analytics'];
+    $pct = static fn ($ratio) => \Elcreator\aCloudflare\Analytics\Format::percent($ratio);
+    $num = static fn ($value) => \Elcreator\aCloudflare\Analytics\Format::count($value);
+    $bytes = static fn ($value) => \Elcreator\aCloudflare\Analytics\Format::bytes($value);
+@endphp
+<section class="acf-panel" data-acf-panel="analytics" hidden>
+    <div class="acf-grid">
+        <div class="acf-card acf-wide">
+            <p>{{ $t('analytics_intro') }}</p>
+            @foreach ($an['zones'] as $zone)
+                <p class="acf-muted" data-acf-analytics-zone="{{ $zone['zone'] }}">
+                    {{ $t('rules_zone', ['zone' => $zone['zone']]) }}:
+                    {{ $zone['fetched_at'] ? $t('analytics_updated', ['at' => $zone['fetched_at']]) : $t('analytics_never') }}
+                </p>
+                @if ($zone['denied'])
+                    <p class="acf-notice acf-error" data-acf-analytics-denied>{{ $t('analytics_denied') }}</p>
+                @elseif ($zone['error'])
+                    <p class="acf-notice acf-error">{{ $zone['error'] }}</p>
+                @endif
+            @endforeach
+            @if ($manage && $an['zones'] !== [])
+                <div class="acf-row">
+                    <button type="button" class="acf-btn acf-primary" data-acf-post="analytics/refresh">{{ $t('analytics_refresh') }}</button>
+                </div>
+            @endif
+        </div>
+
+        @if ($an['has_data'])
+            <div class="acf-card acf-wide" data-acf-analytics-totals>
+                <h2>{{ $t('analytics_totals') }}</h2>
+                <table>
+                    <thead><tr><th></th><th>{{ $t('analytics_requests') }}</th><th>{{ $t('analytics_cached_share') }}</th><th>{{ $t('analytics_uncached') }}</th><th>{{ $t('analytics_bandwidth_saved') }}</th><th>{{ $t('analytics_threats') }}</th><th>{{ $t('analytics_page_views') }}</th></tr></thead>
+                    <tbody>
+                    @foreach ($an['periods'] as $period => $sum)
+                        <tr>
+                            <th>{{ $t('analytics_period_' . $period) }}</th>
+                            <td>{{ $num($sum['requests']) }}</td>
+                            <td>{{ $pct($sum['cache_ratio']) }}</td>
+                            <td>{{ $num($sum['uncached_requests']) }}</td>
+                            <td>{{ $bytes($sum['cached_bytes']) }} ({{ $pct($sum['bandwidth_ratio']) }})</td>
+                            <td>{{ $num($sum['threats']) }}</td>
+                            <td>{{ $num($sum['page_views']) }}</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="acf-card acf-wide" data-acf-analytics-groups>
+                <h2>{{ $t('analytics_groups') }}</h2>
+                <p class="acf-muted">{{ $t('analytics_groups_hint') }}</p>
+                @if ($an['groups'] === null)
+                    <p class="acf-muted">{{ $t('analytics_groups_none') }}</p>
+                @else
+                    @if ($an['groups']['error'])
+                        <p class="acf-notice acf-error">{{ $t('analytics_groups_failed', ['error' => $an['groups']['error']]) }}</p>
+                    @endif
+                    <table>
+                        <thead><tr><th>{{ $t('analytics_group') }}</th><th>{{ $t('analytics_requests') }}</th><th>{{ $t('analytics_cached_share') }}</th></tr></thead>
+                        <tbody>
+                        @foreach ($an['groups']['items'] as $name => $group)
+                            <tr data-acf-group="{{ $name }}">
+                                <td>{{ $t('analytics_group_' . $name) }}</td>
+                                <td>{{ $num($group['requests']) }}</td>
+                                <td>{{ $pct($group['ratio']) }}</td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                @endif
+            </div>
+
+            @if ($an['comparison'] !== null)
+                <div class="acf-card acf-wide" data-acf-analytics-humans>
+                    <h2>{{ $t('analytics_humans') }}</h2>
+                    <p class="acf-muted">{{ $t('analytics_humans_hint') }}</p>
+                    <table>
+                        <thead><tr><th></th><th>{{ $t('analytics_human_pageviews') }}</th><th>{{ $t('analytics_page_views') }}</th><th>{{ $t('analytics_requests') }}</th><th>{{ $t('analytics_bot_share') }}</th></tr></thead>
+                        <tbody>
+                        @foreach ($an['comparison'] as $period => $row)
+                            <tr>
+                                <th>{{ $t('analytics_period_' . $period) }}</th>
+                                <td>{{ $row['human'] === null ? '-' : $num($row['human']) }}</td>
+                                <td>{{ $num($row['page_views']) }}</td>
+                                <td>{{ $num($row['requests']) }}</td>
+                                <td>{{ $pct($row['bot_share']) }}</td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
+            <div class="acf-card acf-wide" data-acf-analytics-daily>
+                <h2>{{ $t('analytics_daily') }}</h2>
+                <table>
+                    <thead><tr><th>{{ $t('analytics_date') }}</th><th style="width: 50%">{{ $t('analytics_requests') }}</th><th>{{ $t('analytics_cached_share') }}</th><th>{{ $t('analytics_purges') }}</th></tr></thead>
+                    <tbody>
+                    @foreach ($an['daily'] as $day)
+                        <tr>
+                            <td><code>{{ $day['date'] }}</code></td>
+                            <td>
+                                <div style="background: #fde3cc; height: 10px; width: {{ (float) $day['width'] }}%"><div style="background: #f38020; height: 10px; width: {{ $day['cache_ratio'] === null ? 0 : (float) $day['cache_ratio'] * 100 }}%"></div></div>
+                                <span class="acf-muted">{{ $num($day['requests']) }}</span>
+                            </td>
+                            <td>{{ $pct($day['cache_ratio']) }}</td>
+                            <td>
+                                @if ($day['purges'])
+                                    <span class="acf-badge acf-unknown" data-acf-purge-annotation>{{ $t($day['purges']['everything'] ? 'analytics_purges_everything' : 'analytics_purges_count', ['count' => $day['purges']['count']]) }}</span>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+
+        <div class="acf-card acf-wide" data-acf-rum>
+            <h2>{{ $t('analytics_rum') }}</h2>
+            <p class="acf-muted">{{ $t('analytics_rum_hint') }}</p>
+            @if ($an['rum']['vitals'])
+                <p class="acf-notice" data-acf-one-beacon>{{ $t('analytics_rum_one_beacon') }}</p>
+            @endif
+            <table>
+                <tbody>
+                @foreach ($an['zones'] as $zone)
+                    @php $rum = $an['rum']['zones'][$zone['zone']] ?? []; $on = ($rum['enabled'] ?? null) === true; $rumState = ['analytics_rum_unknown', 'analytics_rum_on', 'analytics_rum_off'][is_bool($rum['enabled'] ?? null) ? ($on ? 1 : 2) : 0]; @endphp
+                    <tr>
+                        <td>{{ $t('rules_zone', ['zone' => $zone['zone']]) }}</td>
+                        <td>{{ $t($rumState) }}</td>
+                        <td>
+                            @if (($rum['read_only'] ?? false) === true)
+                                <span class="acf-muted">{{ $t('analytics_rum_read_only') }}</span>
+                            @elseif (!empty($rum['error']))
+                                <span class="acf-muted">{{ $rum['error'] }}</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if ($manage)
+                                <button type="button" class="acf-btn" data-acf-post="analytics/rum" data-acf-data="{{ json_encode(['zone' => $zone['zone'], 'enabled' => $on ? '0' : '1']) }}">{{ $t($on ? 'analytics_rum_disable' : 'analytics_rum_enable') }}</button>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
 
 <script type="application/json" id="acf-i18n">{!! json_encode([
     'confirm_everything' => $t('page_confirm_everything'),

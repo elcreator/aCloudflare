@@ -101,6 +101,16 @@ return [
         ],
     ],
 
+    'analytics' => [
+        // Seconds GraphQL Analytics figures are kept before the next fetch (manager visits refresh
+        // them after the response; the page never waits on Cloudflare).
+        'cache_ttl' => 900,
+        // The edge traffic widget on the manager home page (needs the token's Analytics permission).
+        'widget' => true,
+        // Path/cache-status rows read for the cache hit ratio by path group, busiest first.
+        'path_rows' => 1000,
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

@@ -2,9 +2,13 @@
 
 namespace Elcreator\aCloudflare\Manager;
 
+use Elcreator\aCloudflare\Analytics\GraphQl;
+use Elcreator\aCloudflare\Analytics\PathGroups;
+use Elcreator\aCloudflare\Analytics\WebAnalytics;
 use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Doctor\OriginCheck;
 use Elcreator\aCloudflare\Doctor\ZoneDoctor;
+use Elcreator\aCloudflare\Edge\Signals;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
@@ -47,6 +51,7 @@ final class Dashboard
             'fake_api' => Config::fakeApi(),
             'rules' => self::rules(new RuleSync(null, $zones, null, null, $tokens)),
             'doctor' => self::doctor(Actions::may(Actions::MANAGE)),
+            'analytics' => self::analytics($zones),
         ];
     }
 
@@ -201,6 +206,177 @@ final class Dashboard
             'network' => OriginCheck::stored(),
             'templates' => is_array($scan) ? $scan : null,
         ];
+    }
+
+    /**
+     * The Analytics tab from the stored GraphQL figures (no API call): totals per period summed
+     * over the mapped zones, the daily series with purges as annotations, the cache hit ratio by
+     * path group and, when aAnalytics is bound, human pageviews against edge page views.
+     *
+     * @return array<string, mixed>
+     */
+    public static function analytics(ZoneMap $zones, ?int $now = null): array
+    {
+        $now ??= time();
+        $stored = GraphQl::stored();
+        $entries = [];
+
+        foreach ($zones->zoneIds() as $id) {
+            $entry = is_array($stored[$id] ?? null) ? $stored[$id] : [];
+            $entries[] = [
+                'zone' => $id,
+                'fetched_at' => isset($entry['fetched_at']) ? date('Y-m-d H:i', (int) $entry['fetched_at']) : null,
+                'error' => isset($entry['error']) ? (string) $entry['error'] : null,
+                'denied' => ($entry['denied'] ?? false) === true,
+                'periods' => is_array($entry['periods'] ?? null) ? $entry['periods'] : [],
+                'daily' => is_array($entry['daily'] ?? null) ? $entry['daily'] : [],
+                'groups' => is_array($entry['groups'] ?? null) ? $entry['groups'] : null,
+            ];
+        }
+
+        $withData = array_values(array_filter($entries, static fn ($e) => $e['periods'] !== []));
+        $periods = [];
+
+        foreach (array_keys(GraphQl::PERIODS) as $period) {
+            $periods[$period] = GraphQl::sum(array_map(static fn ($e) => $e['periods'][$period] ?? [], $withData));
+        }
+
+        return [
+            'zones' => $entries,
+            'has_data' => $withData !== [],
+            'periods' => $periods,
+            'daily' => self::daily($withData, self::purgesByDay($now)),
+            'groups' => self::groups($withData),
+            'comparison' => self::comparison($periods, $now),
+            'rum' => ['zones' => WebAnalytics::stored(), 'vitals' => WebAnalytics::aAnalyticsCollectsVitals()],
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $entries
+     * @param array<string, array{count: int, everything: bool}> $purges
+     * @return list<array<string, mixed>>
+     */
+    private static function daily(array $entries, array $purges): array
+    {
+        $days = [];
+
+        foreach ($entries as $entry) {
+            foreach ($entry['daily'] as $row) {
+                $days[(string) ($row['date'] ?? '')][] = $row;
+            }
+        }
+
+        unset($days['']);
+        ksort($days);
+        $max = 0;
+        $out = [];
+
+        foreach ($days as $date => $rows) {
+            $sum = GraphQl::sum($rows);
+            $max = max($max, $sum['requests']);
+            $out[] = ['date' => $date, 'purges' => $purges[$date] ?? null] + $sum;
+        }
+
+        foreach ($out as $i => $day) {
+            $out[$i]['width'] = $max > 0 ? round($day['requests'] / $max * 100, 1) : 0;
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, array{count: int, everything: bool}> date => purges sent that day */
+    private static function purgesByDay(int $now): array
+    {
+        try {
+            $rows = DB::table(Purger::TABLE)
+                ->where('status', 'done')
+                ->where('created_at', '>=', date('Y-m-d 00:00:00', $now - 30 * 86400))
+                ->get(['created_at', 'everything']);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $days = [];
+
+        foreach ($rows as $row) {
+            $date = substr((string) $row->created_at, 0, 10);
+            $days[$date] ??= ['count' => 0, 'everything' => false];
+            $days[$date]['count']++;
+            $days[$date]['everything'] = $days[$date]['everything'] || (bool) $row->everything;
+        }
+
+        return $days;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $entries
+     * @return array{items: array<string, array<string, mixed>>, error: ?string, rows: int}|null
+     */
+    private static function groups(array $entries): ?array
+    {
+        $items = array_fill_keys(PathGroups::GROUPS, ['requests' => 0, 'cached' => 0, 'ratio' => null]);
+        $found = false;
+        $error = null;
+        $rows = 0;
+
+        foreach ($entries as $entry) {
+            $groups = $entry['groups'];
+
+            if ($groups === null) {
+                continue;
+            }
+
+            $error ??= $groups['error'] ?? null;
+            $rows += (int) ($groups['rows'] ?? 0);
+
+            foreach ((array) ($groups['items'] ?? []) as $name => $group) {
+                if (isset($items[$name])) {
+                    $found = true;
+                    $items[$name]['requests'] += (int) ($group['requests'] ?? 0);
+                    $items[$name]['cached'] += (int) ($group['cached'] ?? 0);
+                }
+            }
+        }
+
+        if (!$found && $error === null) {
+            return null;
+        }
+
+        foreach ($items as $name => $group) {
+            $items[$name]['ratio'] = $group['requests'] > 0 ? round($group['cached'] / $group['requests'], 4) : null;
+        }
+
+        return ['items' => $items, 'error' => $error, 'rows' => $rows];
+    }
+
+    /**
+     * Human pageviews (aAnalytics) against edge page views and requests; null without the binding.
+     *
+     * @param array<string, array<string, mixed>> $periods
+     * @return array<string, array<string, mixed>>|null
+     */
+    private static function comparison(array $periods, int $now): ?array
+    {
+        if (!Signals::available()) {
+            return null;
+        }
+
+        $to = (new \DateTimeImmutable())->setTimestamp($now);
+        $out = [];
+
+        foreach (GraphQl::PERIODS as $period => $days) {
+            $human = Signals::humanPageviews($to->modify('-' . $days . ' days'), $to, null);
+            $views = (int) ($periods[$period]['page_views'] ?? 0);
+            $out[$period] = [
+                'human' => $human,
+                'page_views' => $views,
+                'requests' => (int) ($periods[$period]['requests'] ?? 0),
+                'bot_share' => $human !== null && $views > 0 ? round(max(0, 1 - $human / $views), 4) : null,
+            ];
+        }
+
+        return $out;
     }
 
     /** @return array<string, mixed> */

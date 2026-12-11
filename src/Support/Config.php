@@ -205,6 +205,24 @@ final class Config
         return array_values(array_filter(array_map(static fn ($v) => trim((string) $v), $items), static fn ($v) => $v !== ''));
     }
 
+    /** Seconds stored GraphQL Analytics figures count as fresh (a failed fetch is retried after a fifth of it). */
+    public static function analyticsCacheTtl(): int
+    {
+        return max(60, (int) static::get('analytics.cache_ttl', 900));
+    }
+
+    /** The dashboard widget on the manager home page. */
+    public static function analyticsWidget(): bool
+    {
+        return (bool) static::get('analytics.widget', true);
+    }
+
+    /** Path/cache-status rows read for the cache hit ratio by path group (the busiest first). */
+    public static function analyticsPathRows(): int
+    {
+        return max(10, min(10000, (int) static::get('analytics.path_rows', 1000)));
+    }
+
     public static function zonesFile(): string
     {
         $file = trim((string) static::get('zones.file', ''));
