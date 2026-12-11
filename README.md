@@ -86,6 +86,22 @@ if (class_exists(\Elcreator\aCloudflare\Support\EdgeEnvironment::class)) {
 }
 ```
 
+## Edge blocking for other packages (aAnalytics)
+
+aCloudflare binds `acloudflare.edge` in the container (contract version 1): `isProxiedRequest()`,
+`htmlEdgeCached(?host)`, `visitorCountry()` (`CF-IPCountry`), `canBlock()`, `blockIp(ip, mode, note, ttl)`,
+`unblockIp(ip)` and `edgeStats(...)`. Callers check `app()->bound('acloudflare.edge')` and `contractVersion()` first.
+
+Blocks and challenges are Cloudflare IP Access Rules (token permission *Zone -> Firewall Services -> Edit*), one per
+mapped zone, with an expiry kept locally: `php artisan cloudflare:expire` runs every five minutes from the scheduler
+and deletes the rules that are due.
+
+Nothing is blocked automatically until `security.auto_respond` is `challenge` or `block`. Until then threats reported
+by aAnalytics (`aAnalytics.ThreatDetected`) are only listed as suggestions. Cloudflare's own ranges, private
+addresses, the server's own addresses, `security.allowlist` and verified search engine crawlers are never blocked, and
+every automatic rule expires (`security.default_ttl`, at most `security.max_ttl`). Each placed or lifted rule fires
+`aCloudflare.IpActioned` (`{ip, mode, ttl, note, source}`; `mode` is `unblock` when a rule is lifted).
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).

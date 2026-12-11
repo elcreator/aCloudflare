@@ -232,7 +232,7 @@ it('leaves the Request proxies alone when the toggle is off', function () {
     expect(Request::getTrustedProxies())->toBe([]);
 });
 
-it('schedules cloudflare:ips once, also when the Schedule was resolved first', function () {
+it('schedules cloudflare:ips and cloudflare:expire once, also when the Schedule was resolved first', function () {
     $this->app->instance(Illuminate\Contracts\Cache\Factory::class, new Illuminate\Cache\CacheManager(tap(new Illuminate\Container\Container(), function ($c) {
         $c['config'] = ['cache.default' => 'array', 'cache.stores.array' => ['driver' => 'array']];
     })));
@@ -246,8 +246,12 @@ it('schedules cloudflare:ips once, also when the Schedule was resolved first', f
 
     $events = array_values(array_filter($schedule->events(), fn ($e) => $e->description === 'cloudflare:ips'));
 
+    $expire = array_values(array_filter($schedule->events(), fn ($e) => $e->description === 'cloudflare:expire'));
+
     expect($events)->toHaveCount(1)
-        ->and($events[0]->expression)->toBe('17 4 * * *');
+        ->and($events[0]->expression)->toBe('17 4 * * *')
+        ->and($expire)->toHaveCount(1)
+        ->and($expire[0]->expression)->toBe('*/5 * * * *');
 });
 
 it('shows what the site sees, before and after the override', function () {

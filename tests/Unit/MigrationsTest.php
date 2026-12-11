@@ -12,7 +12,7 @@ it('creates the purge job, IP action and state tables', function () {
         'id', 'host', 'reason', 'urls', 'everything', 'status', 'attempts', 'cf_error', 'created_at', 'finished_at',
     ]))->toBeTrue()
         ->and(Schema::hasColumns('acf_ip_actions', [
-            'id', 'ip', 'mode', 'note', 'source', 'cf_rule_id', 'expires_at', 'lifted_at', 'created_at', 'updated_at',
+            'id', 'ip', 'zone_id', 'mode', 'note', 'source', 'cf_rule_id', 'expires_at', 'lifted_at', 'created_at', 'updated_at',
         ]))->toBeTrue()
         ->and(Schema::hasColumns('acf_state', ['key', 'value', 'updated_at']))->toBeTrue();
 });

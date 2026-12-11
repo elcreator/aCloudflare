@@ -42,6 +42,8 @@ return [
     'cli_no_purges' => 'No purges yet.',
     'cli_ips_updated' => 'Saved :v4 IPv4 and :v6 IPv6 Cloudflare ranges to :file.',
     'cli_ips_failed' => 'Cloudflare IP ranges were not refreshed: :error. The previous list stays in use.',
+    'cli_expire_done' => 'Expired edge IP rules: :lifted lifted, :failed left for the next run.',
+    'cli_expire_failed' => 'Expired edge IP rules were not lifted: :error.',
 
     'csrf_failed' => 'The page has expired (security token mismatch). Reload it and try again.',
 

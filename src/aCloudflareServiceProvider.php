@@ -2,10 +2,14 @@
 
 namespace Elcreator\aCloudflare;
 
+use Elcreator\aCloudflare\Console\ExpireCommand;
 use Elcreator\aCloudflare\Console\IpsCommand;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Console\PurgeCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
+use Elcreator\aCloudflare\Edge\EdgeService;
+use Elcreator\aCloudflare\Edge\IpActionJob;
+use Elcreator\aCloudflare\Edge\ThreatListener;
 use Elcreator\aCloudflare\Integrations\Integrations;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Mcp\Registration;
@@ -40,10 +44,12 @@ class aCloudflareServiceProvider extends ServiceProvider
 
         // In register(): the task worker resolves jobs before any boot method has run.
         Jobs::register(Purger::JOB, PurgeJob::class);
+        Jobs::register(IpActionJob::NAME, IpActionJob::class);
         $this->app->singleton(PurgeCollector::class);
         $this->app->singleton(DocumentEvents::class, static fn () => new DocumentEvents());
 
         $this->trustCloudflareProxies();
+        $this->bindEdge();
     }
 
     public function boot(): void
@@ -63,8 +69,8 @@ class aCloudflareServiceProvider extends ServiceProvider
             STaskQueue::ensureRegistered();
         }
 
-        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class]);
-        $this->scheduleRangeRefresh();
+        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class]);
+        $this->scheduleCommands();
 
         $this->registerListeners();
 
@@ -123,10 +129,25 @@ class aCloudflareServiceProvider extends ServiceProvider
     }
 
     /**
-     * `cloudflare:ips` daily through the CMS scheduler (`schedule:run`). Added once per Schedule,
-     * also when the Schedule was resolved before this boot.
+     * The contract binding for aAnalytics and others. Only when the package is on, so a caller's
+     * `app()->bound()` check is the whole test. Constructing it does no IO.
      */
-    protected function scheduleRangeRefresh(): void
+    protected function bindEdge(): void
+    {
+        if (!Config::isEnabled()) {
+            return;
+        }
+
+        $this->app->singleton(EdgeService::BINDING, static fn () => new EdgeService());
+        $this->app->alias(EdgeService::BINDING, EdgeService::class);
+    }
+
+    /**
+     * Through the CMS scheduler (`schedule:run`): `cloudflare:ips` daily, `cloudflare:expire`
+     * every five minutes. Each added once per Schedule, also when the Schedule was resolved
+     * before this boot.
+     */
+    protected function scheduleCommands(): void
     {
         $class = 'Illuminate\Console\Scheduling\Schedule';
 
@@ -135,13 +156,19 @@ class aCloudflareServiceProvider extends ServiceProvider
         }
 
         $add = static function ($schedule): void {
+            $present = [];
+
             foreach ($schedule->events() as $event) {
-                if ((string) ($event->description ?? '') === IpsCommand::NAME) {
-                    return;
-                }
+                $present[(string) ($event->description ?? '')] = true;
             }
 
-            $schedule->command(IpsCommand::NAME)->dailyAt('04:17')->withoutOverlapping()->name(IpsCommand::NAME);
+            if (!isset($present[IpsCommand::NAME])) {
+                $schedule->command(IpsCommand::NAME)->dailyAt('04:17')->withoutOverlapping()->name(IpsCommand::NAME);
+            }
+
+            if (!isset($present[ExpireCommand::NAME])) {
+                $schedule->command(ExpireCommand::NAME)->everyFiveMinutes()->withoutOverlapping()->name(ExpireCommand::NAME);
+            }
         };
 
         $this->app->afterResolving($class, $add);
@@ -178,6 +205,7 @@ class aCloudflareServiceProvider extends ServiceProvider
 
         $this->app->make(DocumentEvents::class)->register($events);
         Integrations::register($events);
+        (new ThreatListener())->register($events);
     }
 
     protected function inBackend(): bool

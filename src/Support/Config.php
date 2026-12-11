@@ -118,6 +118,55 @@ final class Config
         return in_array($mode, ['purge', 'ask', 'off'], true) ? $mode : 'purge';
     }
 
+    /** off | challenge | block: the strongest edge action taken without a person (true = block). */
+    public static function autoRespond(): string
+    {
+        $value = static::get('security.auto_respond', 'off');
+
+        if ($value === true) {
+            return 'block';
+        }
+
+        $value = strtolower(trim((string) $value));
+
+        return in_array($value, ['challenge', 'block'], true) ? $value : 'off';
+    }
+
+    public static function maxTtl(): int
+    {
+        return max(60, (int) static::get('security.max_ttl', 604800));
+    }
+
+    public static function defaultTtl(): int
+    {
+        return min(static::maxTtl(), max(60, (int) static::get('security.default_ttl', 86400)));
+    }
+
+    /** @return list<string> */
+    public static function allowlist(): array
+    {
+        return self::stringList(static::get('security.allowlist', []));
+    }
+
+    /** @return list<string> */
+    public static function serverIps(): array
+    {
+        return self::stringList(static::get('security.server_ips', []));
+    }
+
+    public static function verifyBots(): bool
+    {
+        return (bool) static::get('security.verify_bots', true);
+    }
+
+    /** @return list<string> a list or a comma-separated string, trimmed, empties dropped */
+    private static function stringList(mixed $value): array
+    {
+        $items = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_values(array_filter(array_map(static fn ($v) => trim((string) $v), $items), static fn ($v) => $v !== ''));
+    }
+
     public static function zonesFile(): string
     {
         $file = trim((string) static::get('zones.file', ''));
