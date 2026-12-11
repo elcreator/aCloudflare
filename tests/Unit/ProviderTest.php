@@ -143,6 +143,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
         ->and($artisan->resolved)->toBe([
             \Elcreator\aCloudflare\Console\PurgeCommand::class,
             \Elcreator\aCloudflare\Console\StatusCommand::class,
+            \Elcreator\aCloudflare\Console\IpsCommand::class,
         ]);
 
     \Illuminate\Console\Application::forgetBootstrappers();

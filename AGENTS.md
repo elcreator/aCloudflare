@@ -12,21 +12,26 @@ config/aCloudflare.php       merged under cms.settings.aCloudflare (site overrid
 database/migrations/         acf_purge_jobs, acf_ip_actions, acf_state; permissions acloudflare, acloudflare_manage
 lang/en/global.php           the only locale; other locales are produced by a translator afterwards
 views/                       page.blade.php (placeholder), denied.blade.php
-src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here
+src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here.
+                             Calls Support\EdgeEnvironment::boot() (real visitor IP + scheme)
+resources/cloudflare-ips.php bundled Cloudflare ranges (fallback for core/custom/config/aCloudflare/ips.php)
 src/aCloudflareServiceProvider   register(): config + task type. boot(): migrations/lang/views, sTask worker, module
 src/Http/routes.php          module routes (relative to the module group; `mgr` middleware already applied)
 src/Http/Controllers/        PageController (placeholder page)
 src/Queue/                   Dispatcher, Queue, SystemQueue (CMS task queue), STaskQueue (sTask), Job, Jobs
 src/Console/JobHandler       the `acloudflare.job` system task handler (file-guarded on the core interface)
 src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask exists)
-src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenStore (the only token reader/writer)
+src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenStore (the only token reader/writer),
+                             EdgeEnvironment (pure apply()), EdgeSettings (realip.php toggle, file IO), EdgeRanges
+                             (cache/bundled ranges, refresh from GET /ips), WhatSiteSees (settings-page check)
 src/Zones/ZoneMap            host / sMultisite key -> zone id; stored in core/custom/config/aCloudflare/zones.php
 src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck
 src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder,
                              DocumentTree (site_content parents/children + makeUrl)
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
-src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status)
+src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
+                             IpsCommand (cloudflare:ips, scheduled daily 04:17)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -112,6 +117,23 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `batch_size * max_batches`: Purge Everything. `OnCacheUpdate` / `OnEmptyTrash` are deliberately not listened to.
   Layout saves follow `purge.layout_change` (purge | ask -> acf_state `layout_change_pending` | off). A site with no
   zone mapped collects nothing (checked once, lazily).
+- **Real visitor IP** (`Support\EdgeEnvironment`): runs from `autoload.files`, i.e. before `define.inc.php` fixes
+  the scheme / `EVO_SITE_URL` and before the session; `EVO_CORE_PATH` is not defined yet, so `EdgeSettings` finds
+  core/ from Composer's registered vendor dir. Skips CLI/phpdbg, and does nothing unless
+  `core/custom/config/aCloudflare/realip.php` returns `['enabled' => true]` (missing = off; the doctor/settings
+  page will write it via `EdgeSettings::setEnabled()`). Only a peer inside the ranges is believed: then
+  `REMOTE_ADDR` = valid `CF-Connecting-IP`, original in `CF_PEER_ADDR` (its presence = already applied, so a second
+  pass is a no-op), `HTTP_X_FORWARDED_FOR` = visitor (removed without a visitor), `HTTP_CLIENT_IP` removed, and
+  `CF-Visitor` https -> `HTTPS=on`, `SERVER_PORT=443`, `REQUEST_SCHEME=https`. A non-Cloudflare peer (incl. nginx
+  `real_ip` already applied) leaves `$server` identical. Any throwable is swallowed.
+- **FrankenPHP worker mode**: `autoload.files` runs once per worker; call `EdgeEnvironment::boot()` at the start of
+  each request (idempotent). `workerMode()` checks `FRANKENPHP_WORKER` (unverified).
+- **Ranges**: `EdgeRanges::load()` = ips.php cache when valid, else the bundled file. `refresh()` sends no
+  Authorization header (`Client` omits it for an empty token), refuses empty families, bad entries, swapped
+  families and prefixes wider than /8 (v4) or /16 (v6), and keeps the old file. Files are written atomically with
+  `opcache_invalidate` (`EdgeSettings::write`).
+- **Request trust**: with the toggle on, `register()` merges the ranges into `Request::setTrustedProxies()` with
+  only X-Forwarded-For|Proto (ORed with an existing header set). Tests restore the static state.
 - **Integrations** take the detected class name in the constructor (tests pass a stand-in class); `available()` =
   `class_exists` + `Schema::hasTable`, asked on the first event. sSeo/aDataForSeo/aIMage event names are proposals,
   not confirmed upstream hooks; sCommerce payload shapes are read defensively and unverified.

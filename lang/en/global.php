@@ -41,4 +41,6 @@ return [
     'cli_no_token' => 'not configured',
     'cli_check_not_cached' => 'not run recently (use --check)',
     'cli_no_purges' => 'No purges yet.',
+    'cli_ips_updated' => 'Saved :v4 IPv4 and :v6 IPv6 Cloudflare ranges to :file.',
+    'cli_ips_failed' => 'Cloudflare IP ranges were not refreshed: :error. The previous list stays in use.',
 ];

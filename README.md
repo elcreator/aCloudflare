@@ -7,14 +7,15 @@ Connect an **Evolution CMS 3.5+** site to Cloudflare with what the **Free plan**
 
 ## Status
 
-The package installs; purging works from the command line (below), not yet on document saves:
+The package installs; purging works on document saves and from the command line (below), and the real visitor IP
+can be taken from Cloudflare (below). Also:
 
 - the database tables (`acf_purge_jobs`, `acf_ip_actions`, `acf_state`) and the permissions `acloudflare` and
   `acloudflare_manage` (granted to administrators);
 - a placeholder **Cloudflare** module in the manager;
 - the background queue (the CMS task worker, or sTask when installed).
 
-Purge on change, real visitor IPs, cache rules, a settings doctor, analytics and security tools come next.
+Cache rules, a settings doctor, analytics and security tools come next.
 
 ## Requirements
 
@@ -65,6 +66,25 @@ URLs. URLs on `localhost` are never sent; the event log says so.
 Other packages can add URLs to every purge by listening to the string event `aCloudflare.CollectPurgeUrls`
 (`{reason, document_id?, urls}`; return more URLs), and learn about finished purges from `aCloudflare.Purged`
 (`{host, urls, all, reason, at}`).
+
+## Real visitor IP behind Cloudflare
+
+Without access to nginx or Apache, aCloudflare can take the visitor's IP from `CF-Connecting-IP` and the scheme from
+`CF-Visitor`, from PHP, before the CMS computes its URLs and session cookie. The headers are trusted only when the
+connection comes from a Cloudflare address, so they cannot be spoofed on an origin reachable directly. Server-level
+`real_ip` can stay on as well; then there is nothing left to change.
+
+It is off until `core/custom/config/aCloudflare/realip.php` contains `<?php return ['enabled' => true];`. Cloudflare's
+ranges ship with the package and are refreshed daily by `php artisan cloudflare:ips` through the scheduler.
+
+Under FrankenPHP worker mode Composer's early hook runs once per worker. Add this at the start of each request (e.g.
+in the root `config.php`):
+
+```php
+if (class_exists(\Elcreator\aCloudflare\Support\EdgeEnvironment::class)) {
+    \Elcreator\aCloudflare\Support\EdgeEnvironment::boot();
+}
+```
 
 ## License
 
