@@ -272,7 +272,7 @@ class DemoCommand extends Command
             imagepng($img, $file);
         }
 
-        $content = '<p>This picture is printed by the cfImage snippet:</p>[[cfImage? &src=`assets/images/cfimage-demo.png` &w=`800` &alt=`Demo picture`]]';
+        $content = '<p>This picture is printed by the cfImage snippet:</p>[[cfImage? &src=`/assets/images/cfimage-demo.png` &w=`800` &alt=`Demo picture`]]';
         $row = ['pagetitle' => 'cfImage demo', 'alias' => self::IMAGE_ALIAS, 'parent' => 0, 'published' => 1, 'content' => $content];
         $row['template'] = (int) DB::table('site_content')->where('parent', 0)->where('alias', '!=', self::IMAGE_ALIAS)->orderBy('id')->value('template');
 
@@ -284,6 +284,13 @@ class DemoCommand extends Command
 
         $found = DB::table('site_content')->where('alias', self::IMAGE_ALIAS)->first();
         $found ? DB::table('site_content')->where('id', $found->id)->update($row) : DB::table('site_content')->insert($row);
+
+        // The document alias map is cached: without this the new page answers 404 until the next save.
+        try {
+            evo()->clearCache('full');
+        } catch (\Throwable) {
+            // Not a full CMS (tests): nothing cached.
+        }
 
         return self::IMAGE_ALIAS . ' (picture ' . basename($file) . ')';
     }
