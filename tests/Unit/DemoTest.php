@@ -112,6 +112,7 @@ it('seeds the simulator settings, zone, journal, IP rules, suggestions and the s
 
 it('seeds one cfImage demo page and its picture, also when run again', function () {
     acfDemo($this->app);
+    Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->update(['content' => 'stale']);
     acfDemo($this->app);
 
     $pages = Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->get();
@@ -121,6 +122,20 @@ it('seeds one cfImage demo page and its picture, also when run again', function 
         ->and($pages->first()->published)->toBe(1)
         ->and($pages->first()->cacheable)->toBe(0)
         ->and(getimagesize($this->dir . '/www/assets/images/cfimage-demo.png')[0])->toBe(1600);
+});
+
+it('leaves a foreign document with the cfImage demo alias untouched', function () {
+    $id = Capsule::table('site_content')->insertGetId(['pagetitle' => 'Mine', 'alias' => DemoCommand::IMAGE_ALIAS, 'parent' => 5, 'published' => 0, 'content' => 'keep']);
+
+    acfDemo($this->app);
+
+    $page = Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->get();
+
+    expect($page)->toHaveCount(1)
+        ->and($page->first()->id)->toBe($id)
+        ->and($page->first()->content)->toBe('keep')
+        ->and($page->first()->parent)->toBe(5)
+        ->and(State::get(DemoCommand::STATE_KEY)['page_id'] ?? null)->toBeNull();
 });
 
 it('replaces only its own rows when run again and keeps other settings of the override', function () {

@@ -87,7 +87,7 @@ class DemoCommand extends Command
         $rules = $this->ipRules();
         $this->suggestions();
 
-        State::put(self::STATE_KEY, ['purge_ids' => $purges, 'ip_ids' => $rules, 'at' => gmdate(DATE_ATOM)]);
+        State::put(self::STATE_KEY, ['purge_ids' => $purges, 'ip_ids' => $rules, 'page_id' => $previous['page_id'] ?? null, 'at' => gmdate(DATE_ATOM)]);
         $this->line('Purge journal: ' . count($purges) . ' entries; IP rules: ' . count($rules) . '; suggestions: ' . count(self::SUGGESTION_IPS));
 
         $this->attempt('cfImage demo page', fn () => $this->imagePage());
@@ -282,8 +282,19 @@ class DemoCommand extends Command
             }
         }
 
-        $found = DB::table('site_content')->where('alias', self::IMAGE_ALIAS)->first();
-        $found ? DB::table('site_content')->where('id', $found->id)->update($row) : DB::table('site_content')->insert($row);
+        // Only the page this seeder created (id in demo_seed) is updated; a foreign page with the alias is left alone.
+        $state = (array) State::get(self::STATE_KEY, []);
+        $own = (int) ($state['page_id'] ?? 0);
+        $taken = DB::table('site_content')->where('alias', self::IMAGE_ALIAS)->first();
+
+        if ($own > 0 && $taken && (int) $taken->id === $own) {
+            DB::table('site_content')->where('id', $own)->update($row);
+        } elseif ($taken) {
+            return 'skipped: a document with alias ' . self::IMAGE_ALIAS . ' already exists and is not the demo page';
+        } else {
+            $state['page_id'] = (int) DB::table('site_content')->insertGetId($row);
+            State::put(self::STATE_KEY, $state);
+        }
 
         // The document alias map is cached: without this the new page answers 404 until the next save.
         try {
