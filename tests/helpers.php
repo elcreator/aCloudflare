@@ -102,6 +102,14 @@ function acfCreateCmsTables(Capsule $capsule): void
         $table->dateTime('updated_at')->nullable();
     });
 
+    $schema->create('site_content', function (Blueprint $table) {
+        $table->increments('id');
+        $table->unsignedInteger('parent')->default(0);
+        $table->string('alias', 245)->default('');
+        $table->boolean('published')->default(true);
+        $table->boolean('deleted')->default(false);
+    });
+
     $schema->create('system_cli_tasks', function (Blueprint $table) {
         $table->increments('id');
         $table->string('uuid', 36)->unique();
@@ -138,7 +146,7 @@ function acfReset(): AcfTestApp
     acfBoot();
     AcfTestCore::reset();
 
-    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'system_cli_tasks'] as $table) {
+    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'system_cli_tasks', 'site_content'] as $table) {
         if (Schema::hasTable($table)) {
             Capsule::table($table)->delete();
         }

@@ -22,7 +22,10 @@ src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask 
 src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenStore (the only token reader/writer)
 src/Zones/ZoneMap            host / sMultisite key -> zone id; stored in core/custom/config/aCloudflare/zones.php
 src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck
-src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder
+src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder,
+                             DocumentTree (site_content parents/children + makeUrl)
+src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
+src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
 src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
@@ -99,9 +102,23 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
 - **URL base**: `purge.site_url`, else `EVO_SITE_URL`, else `site_url`; a loopback candidate loses to a real one.
   Under CLI the core sets `EVO_SITE_URL` from no request (`define.inc.php`): localhost or the first
   `EVO_SITE_HOSTNAMES` host, always http. The console flush and `sendZone()` catch every throwable (log / requeue).
+- **Document triggers** (`Listeners\DocumentEvents`, registered in `boot()` on every request: the scheduled
+  publish sync fires `OnDocPublished` on the front end). Handlers return nothing and catch everything:
+  `invokeEvent()` collects answers and `onBeforeMoveDocument` takes a non-null answer as the new parent.
+  Old URLs are read in the *before* events (alias listing still old); parents/children come from `site_content`,
+  never the listing, which the core refreshes only after `OnDocFormSave`. A URL change is detected from the row
+  (alias, parent) as well as `makeUrl()`. `onAfterMoveDocument` ignores `old_parent` (core bug) and reads the parent
+  from the table. DocumentEdit sends `{user}` = the id to `OnBeforeDocFormSave`. More descendants than
+  `batch_size * max_batches`: Purge Everything. `OnCacheUpdate` / `OnEmptyTrash` are deliberately not listened to.
+  Layout saves follow `purge.layout_change` (purge | ask -> acf_state `layout_change_pending` | off). A site with no
+  zone mapped collects nothing (checked once, lazily).
+- **Integrations** take the detected class name in the constructor (tests pass a stand-in class); `available()` =
+  `class_exists` + `Schema::hasTable`, asked on the first event. sSeo/aDataForSeo/aIMage event names are proposals,
+  not confirmed upstream hooks; sCommerce payload shapes are read defensively and unverified.
 - **`aCloudflare.Purged`** payload: `{host, urls: list, all: bool, reason (comma-joined), at: ATOM}`, one per host.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
-  `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Console detection
+  `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
+  `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted. Console detection
   asks the app (`AcfTestApp::$console`), never `PHP_SAPI`. Commands are run with `setLaravel($app)` + `run()`.
 
 ## Tests
