@@ -247,6 +247,19 @@ class DemoCommand extends Command
             'ttl' => 86400, 'note' => 'Demo: 40 failed manager logins in 5 minutes'], $now - 600);
     }
 
+    /** The rows SiteContent's created hook writes (the insert above bypasses the model): ancestors' paths plus the self row. */
+    private function closure(int $id, int $parent): void
+    {
+        if (!Schema::hasTable('site_content_closure')) {
+            return;
+        }
+
+        $rows = DB::table('site_content_closure')->where('descendant', $parent)->get(['ancestor', 'depth'])
+            ->map(static fn ($r): array => ['ancestor' => (int) $r->ancestor, 'descendant' => $id, 'depth' => (int) $r->depth + 1])->all();
+        $rows[] = ['ancestor' => $parent, 'descendant' => $id, 'depth' => 0];
+        DB::table('site_content_closure')->insert($rows);
+    }
+
     /** A page that prints a picture through `[[cfImage]]`, so the demo shows the helper's output. Idempotent. */
     private function imagePage(): string
     {
@@ -293,6 +306,7 @@ class DemoCommand extends Command
             return 'skipped: a document with alias ' . self::IMAGE_ALIAS . ' already exists and is not the demo page';
         } else {
             $state['page_id'] = (int) DB::table('site_content')->insertGetId($row);
+            $this->closure($state['page_id'], (int) $row['parent']);
             State::put(self::STATE_KEY, $state);
         }
 

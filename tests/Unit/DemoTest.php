@@ -124,6 +124,22 @@ it('seeds one cfImage demo page and its picture, also when run again', function 
         ->and(getimagesize($this->dir . '/www/assets/images/cfimage-demo.png')[0])->toBe(1600);
 });
 
+it('writes the closure rows of the cfImage demo page', function () {
+    $schema = Capsule::schema();
+    $schema->create('site_content_closure', function ($t) {
+        $t->integer('ancestor');
+        $t->integer('descendant');
+        $t->integer('depth');
+    });
+
+    acfDemo($this->app);
+    $id = (int) Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->value('id');
+    acfDemo($this->app);
+
+    expect(Capsule::table('site_content_closure')->where('descendant', $id)->get(['ancestor', 'depth'])->map(fn ($r) => [(int) $r->ancestor, (int) $r->depth])->all())->toBe([[0, 0]]);
+    $schema->drop('site_content_closure');
+});
+
 it('leaves a foreign document with the cfImage demo alias untouched', function () {
     $id = Capsule::table('site_content')->insertGetId(['pagetitle' => 'Mine', 'alias' => DemoCommand::IMAGE_ALIAS, 'parent' => 5, 'published' => 0, 'content' => 'keep']);
 
