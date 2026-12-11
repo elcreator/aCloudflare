@@ -18,6 +18,7 @@ use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * `cloudflare:demo --seed`: turn a throwaway site into the aCloudflare demo.
@@ -26,7 +27,7 @@ use Illuminate\Support\Facades\DB;
  * override `core/custom/config/cms/settings/aCloudflare.php`, so the page, purges, rules and the
  * doctor work without network access; saves a dummy token, maps the simulator's zone, pins
  * `purge.site_url` (the demo runs on localhost, whose URLs are never purged otherwise), picks the CMS
- * task queue (the demo script runs its worker), turns the real-IP override on and fills the purge
+ * task queue (the demo script runs its worker), adds a page with a cfImage picture, turns the real-IP override on and fills the purge
  * journal, IP rules, suggestions, token check, doctor and analytics. Re-running replaces only what an earlier seed wrote (ids kept in acf_state).
  */
 class DemoCommand extends Command
@@ -38,12 +39,17 @@ class DemoCommand extends Command
     /** Documentation addresses (RFC 5737): never a real visitor. */
     public const RULE_IPS = ['203.0.113.7', '198.51.100.23'];
 
+    public const IMAGE_ALIAS = 'cfimage-demo';
+
     public const SUGGESTION_IPS = ['203.0.113.50', '198.51.100.77'];
 
     /** Test seams: where the settings override and the token go; what clears the CMS config cache. */
     public static ?string $settingsFile = null;
 
     public static ?string $tokenFile = null;
+
+    /** Where the demo picture goes (default: assets/images of the site). */
+    public static ?string $imageDir = null;
 
     /** @var (\Closure(): void)|null */
     public static ?\Closure $invalidate = null;
@@ -84,6 +90,7 @@ class DemoCommand extends Command
         State::put(self::STATE_KEY, ['purge_ids' => $purges, 'ip_ids' => $rules, 'at' => gmdate(DATE_ATOM)]);
         $this->line('Purge journal: ' . count($purges) . ' entries; IP rules: ' . count($rules) . '; suggestions: ' . count(self::SUGGESTION_IPS));
 
+        $this->attempt('cfImage demo page', fn () => $this->imagePage());
         $this->attempt('Token check', static fn () => (new TokenCheck())->run()['status'] ?? '');
         $this->attempt('Settings doctor', static fn () => count(ZoneDoctor::make()->run()) . ' zone(s) checked');
         $this->attempt('Edge analytics', static fn () => count(GraphQl::make()->refresh(null, true)) . ' zone(s) fetched');
@@ -238,6 +245,47 @@ class DemoCommand extends Command
             'ttl' => 3600, 'note' => 'Demo: probing /wp-login.php and /.env'], $now - 1800);
         Suggestions::add(['ip' => self::SUGGESTION_IPS[1], 'mode' => 'block', 'score' => 93, 'kinds' => ['bruteforce'],
             'ttl' => 86400, 'note' => 'Demo: 40 failed manager logins in 5 minutes'], $now - 600);
+    }
+
+    /** A page that prints a picture through `[[cfImage]]`, so the demo shows the helper's output. Idempotent. */
+    private function imagePage(): string
+    {
+        $dir = rtrim(self::$imageDir ?? Paths::base() . 'assets/images', '/');
+        $file = $dir . '/cfimage-demo.png';
+
+        if (!is_file($file)) {
+            if (!function_exists('imagecreatetruecolor')) {
+                throw new \RuntimeException('GD is missing: no demo picture');
+            }
+
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new \RuntimeException('Cannot create ' . $dir);
+            }
+
+            $img = imagecreatetruecolor(1600, 900);
+
+            for ($y = 0; $y < 900; $y += 5) {
+                imagefilledrectangle($img, 0, $y, 1600, $y + 4, imagecolorallocate($img, 30 + intdiv($y, 6), 110 + intdiv($y, 12), 230 - intdiv($y, 6)));
+            }
+
+            imagefilledellipse($img, 1200, 260, 260, 260, imagecolorallocate($img, 255, 214, 90));
+            imagepng($img, $file);
+        }
+
+        $content = '<p>This picture is printed by the cfImage snippet:</p>[[cfImage? &src=`assets/images/cfimage-demo.png` &w=`800` &alt=`Demo picture`]]';
+        $row = ['pagetitle' => 'cfImage demo', 'alias' => self::IMAGE_ALIAS, 'parent' => 0, 'published' => 1, 'content' => $content];
+        $row['template'] = (int) DB::table('site_content')->where('parent', 0)->where('alias', '!=', self::IMAGE_ALIAS)->orderBy('id')->value('template');
+
+        foreach (['createdon' => time(), 'publishedon' => time(), 'createdby' => 1] as $column => $value) {
+            if (Schema::hasColumn('site_content', $column)) {
+                $row[$column] = $value;
+            }
+        }
+
+        $found = DB::table('site_content')->where('alias', self::IMAGE_ALIAS)->first();
+        $found ? DB::table('site_content')->where('id', $found->id)->update($row) : DB::table('site_content')->insert($row);
+
+        return self::IMAGE_ALIAS . ' (picture ' . basename($file) . ')';
     }
 
     /** Runs one step; a failure is reported and the seed goes on. */

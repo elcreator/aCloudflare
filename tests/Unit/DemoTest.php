@@ -37,6 +37,7 @@ beforeEach(function () {
     config([Config::KEY => require dirname(__DIR__, 2) . '/config/aCloudflare.php']);
     DemoCommand::$settingsFile = $this->dir . '/settings/aCloudflare.php';
     DemoCommand::$tokenFile = $this->dir . '/secret/demo-token';
+    DemoCommand::$imageDir = $this->dir . '/www/assets/images';
     DemoCommand::$invalidate = function (): void {
         $this->invalidated++;
     };
@@ -51,7 +52,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    DemoCommand::$settingsFile = DemoCommand::$tokenFile = DemoCommand::$invalidate = null;
+    DemoCommand::$settingsFile = DemoCommand::$tokenFile = DemoCommand::$invalidate = DemoCommand::$imageDir = null;
     EdgeSettings::useDir(null);
 });
 
@@ -107,6 +108,18 @@ it('seeds the simulator settings, zone, journal, IP rules, suggestions and the s
         ->and(State::get(TokenCheck::STATE_KEY)['status'] ?? null)->toBe('active')
         ->and(ZoneDoctor::state())->toHaveKey(FakeCloudflare::ZONE_ID)
         ->and(GraphQl::stored())->toHaveKey(FakeCloudflare::ZONE_ID);
+});
+
+it('seeds one cfImage demo page and its picture, also when run again', function () {
+    acfDemo($this->app);
+    acfDemo($this->app);
+
+    $pages = Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->get();
+
+    expect($pages)->toHaveCount(1)
+        ->and($pages->first()->content)->toContain('[[cfImage? &src=`assets/images/cfimage-demo.png`')
+        ->and($pages->first()->published)->toBe(1)
+        ->and(getimagesize($this->dir . '/www/assets/images/cfimage-demo.png')[0])->toBe(1600);
 });
 
 it('replaces only its own rows when run again and keeps other settings of the override', function () {
