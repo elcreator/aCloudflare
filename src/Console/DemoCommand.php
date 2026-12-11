@@ -273,7 +273,7 @@ class DemoCommand extends Command
         }
 
         $content = '<p>This picture is printed by the cfImage snippet:</p>[[cfImage? &src=`/assets/images/cfimage-demo.png` &w=`800` &alt=`Demo picture`]]';
-        $row = ['pagetitle' => 'cfImage demo', 'alias' => self::IMAGE_ALIAS, 'parent' => 0, 'published' => 1, 'content' => $content];
+        $row = ['pagetitle' => 'cfImage demo', 'alias' => self::IMAGE_ALIAS, 'parent' => 0, 'published' => 1, 'cacheable' => 0, 'content' => $content];
         $row['template'] = (int) DB::table('site_content')->where('parent', 0)->where('alias', '!=', self::IMAGE_ALIAS)->orderBy('id')->value('template');
 
         foreach (['createdon' => time(), 'publishedon' => time(), 'createdby' => 1] as $column => $value) {

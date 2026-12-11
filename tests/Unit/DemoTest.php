@@ -119,6 +119,7 @@ it('seeds one cfImage demo page and its picture, also when run again', function 
     expect($pages)->toHaveCount(1)
         ->and($pages->first()->content)->toContain('[[cfImage? &src=`/assets/images/cfimage-demo.png`')
         ->and($pages->first()->published)->toBe(1)
+        ->and($pages->first()->cacheable)->toBe(0)
         ->and(getimagesize($this->dir . '/www/assets/images/cfimage-demo.png')[0])->toBe(1600);
 });
 
