@@ -256,7 +256,7 @@ class DemoCommand extends Command
 
         $rows = DB::table('site_content_closure')->where('descendant', $parent)->get(['ancestor', 'depth'])
             ->map(static fn ($r): array => ['ancestor' => (int) $r->ancestor, 'descendant' => $id, 'depth' => (int) $r->depth + 1])->all();
-        $rows[] = ['ancestor' => $parent, 'descendant' => $id, 'depth' => 0];
+        $rows[] = ['ancestor' => $id, 'descendant' => $id, 'depth' => 0];
         DB::table('site_content_closure')->insert($rows);
     }
 

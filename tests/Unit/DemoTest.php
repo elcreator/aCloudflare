@@ -136,7 +136,7 @@ it('writes the closure rows of the cfImage demo page', function () {
     $id = (int) Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->value('id');
     acfDemo($this->app);
 
-    expect(Capsule::table('site_content_closure')->where('descendant', $id)->get(['ancestor', 'depth'])->map(fn ($r) => [(int) $r->ancestor, (int) $r->depth])->all())->toBe([[0, 0]]);
+    expect(Capsule::table('site_content_closure')->where('descendant', $id)->get(['ancestor', 'depth'])->map(fn ($r) => [(int) $r->ancestor, (int) $r->depth])->all())->toBe([[$id, 0]]);
     $schema->drop('site_content_closure');
 });
 
