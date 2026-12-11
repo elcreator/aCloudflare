@@ -25,7 +25,7 @@ function acfCheck(object $t, callable $handler): TokenCheck
     return new TokenCheck($t->tokens, $t->zones, new Client(ACF_CHECK_TOKEN, $handler));
 }
 
-/** verify ok, then the seven probes in TokenCheck::PERMISSIONS order. */
+/** verify ok, then the eight probes in TokenCheck::PERMISSIONS order. */
 function acfProbeAnswers(array $probes): array
 {
     return [acfCfOk(['id' => 't1', 'status' => 'active']), ...$probes];
@@ -40,6 +40,7 @@ it('reports every feature when verify and all probes pass', function () {
         acfCfOk(['rules' => []]),
         acfCfOk([]),
         acfCf(200, ['data' => ['viewer' => ['zones' => [['zoneTag' => ACF_CHECK_ZONE]]]], 'errors' => null]),
+        acfCfError(404, 10003, 'Could not find entrypoint ruleset'),
     ]), $history))->run();
 
     expect($result['ok'])->toBeTrue()
@@ -80,6 +81,7 @@ it('lists only the features the granted permissions serve', function () {
         acfCfError(403, 10000, 'Authentication error'),
         acfCfError(429, 971, 'Please wait and consider throttling your request speed', ['Retry-After' => '5']),
         acfCf(200, ['data' => null, 'errors' => [['message' => 'not authorized for that account', 'extensions' => ['code' => 'authz']]]]),
+        acfCfError(403, 10000, 'Authentication error'),
     ])))->run();
 
     expect($result['ok'])->toBeTrue()
@@ -91,6 +93,7 @@ it('lists only the features the granted permissions serve', function () {
             'waf' => false,
             'firewall_services' => null,
             'analytics' => false,
+            'single_redirect' => false,
         ])
         ->and($result['features'])->toBe([
             'zones' => true,
@@ -100,6 +103,7 @@ it('lists only the features the granted permissions serve', function () {
             'waf' => false,
             'ip_actions' => false,
             'analytics' => false,
+            'redirects' => false,
         ])
         // Only the rate limit is logged: refusals are what a probe expects.
         ->and(AcfTestCore::$events)->toHaveCount(1)
@@ -184,6 +188,7 @@ it('never lets the token reach the database or the event log', function () {
         acfCfOk([]),
         acfCfOk([]),
         acfCf(200, ['data' => ['viewer' => ['zones' => [['zoneTag' => ACF_CHECK_ZONE]]]], 'errors' => null]),
+        acfCfError(404, 10003, 'Could not find entrypoint ruleset'),
     ])));
     $check->status();
 

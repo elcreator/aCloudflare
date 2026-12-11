@@ -5,6 +5,9 @@ namespace Elcreator\aCloudflare\Listeners;
 use Elcreator\aCloudflare\Api\Client;
 use Elcreator\aCloudflare\Purge\DocumentTree;
 use Elcreator\aCloudflare\Purge\PurgeCollector;
+use Elcreator\aCloudflare\Queue\Dispatcher as QueueDispatcher;
+use Elcreator\aCloudflare\Redirects\RedirectList;
+use Elcreator\aCloudflare\Redirects\RedirectSync;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
@@ -140,6 +143,10 @@ final class DocumentEvents
             if ($moved) {
                 $urls = [...$urls, ...$before['ancestor_urls']];
 
+                if ($wasVisible === true && $isVisible) {
+                    $this->logMove($before['url'], $id);
+                }
+
                 if ($before['descendant_urls'] === null) {
                     $this->collector()->all('doc_save', $this->hostOf($url ?? $before['url']));
                 } else {
@@ -238,6 +245,10 @@ final class DocumentEvents
                 $urls[] = $before['url'];
             }
 
+            if ($before['published'] && !$before['deleted'] && $row['published'] && !$row['deleted']) {
+                $this->logMove($before['url'], $id);
+            }
+
             $urls = [...$urls, ...$before['ancestor_urls']];
 
             if ($before['descendant_urls'] === null) {
@@ -323,6 +334,27 @@ final class DocumentEvents
             // null: too many to list, the change escalates to Purge Everything.
             'descendant_urls' => $descendants === null ? null : $this->tree()->urlsOf($descendants),
         ];
+    }
+
+    /**
+     * A public page changed its alias or parent: a 301 from the old URL to the document (package
+     * list, `redirects.log_moves`). The new URL is not known yet (the listing refreshes later), so
+     * the target is resolved when rules are built. Only the document itself, not its descendants.
+     * When redirect rules are live, a sync is queued so the edge stops redirecting a revived URL.
+     */
+    private function logMove(?string $old, int $id): void
+    {
+        if ($old === null || !Config::redirectsLogMoves()) {
+            return;
+        }
+
+        try {
+            if (RedirectList::recordMove($old, $id) && RedirectSync::state() !== []) {
+                QueueDispatcher::push(RedirectSync::JOB, [], RedirectSync::KEY);
+            }
+        } catch (\Throwable $e) {
+            evo()->logEvent(0, 2, Lang::get('listener_failed', ['method' => 'logMove', 'error' => $e->getMessage()]), Client::LOG_SOURCE);
+        }
     }
 
     /** @return list<string> */

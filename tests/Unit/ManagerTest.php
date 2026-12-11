@@ -442,7 +442,7 @@ it('turns the real IP override on and off', function () {
 it('has every dynamic page key in English', function () {
     $english = require dirname(__DIR__, 2) . '/lang/en/global.php';
     $keys = [
-        ...array_map(static fn ($t) => 'tab_' . $t, ['overview', 'rules', 'doctor', 'security', 'analytics']),
+        ...array_map(static fn ($t) => 'tab_' . $t, ['overview', 'rules', 'redirects', 'doctor', 'security', 'analytics']),
         ...array_map(static fn ($f) => 'feature_' . $f, array_keys(TokenCheck::FEATURES)),
         'state_yes', 'state_no', 'state_unknown',
     ];

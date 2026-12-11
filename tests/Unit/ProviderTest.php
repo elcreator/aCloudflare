@@ -141,6 +141,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
     $collector = $this->app->make(\Elcreator\aCloudflare\Purge\PurgeCollector::class);
 
     expect(\Elcreator\aCloudflare\Queue\Jobs::has('purge'))->toBeTrue()
+        ->and(\Elcreator\aCloudflare\Queue\Jobs::has('redirects_sync'))->toBeTrue()
         ->and($this->app->make(\Elcreator\aCloudflare\Purge\PurgeCollector::class))->toBe($collector)
         ->and($artisan->resolved)->toBe([
             \Elcreator\aCloudflare\Console\PurgeCommand::class,
@@ -148,6 +149,7 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
             \Elcreator\aCloudflare\Console\IpsCommand::class,
             \Elcreator\aCloudflare\Console\ExpireCommand::class,
             \Elcreator\aCloudflare\Console\RulesCommand::class,
+            \Elcreator\aCloudflare\Console\RedirectsCommand::class,
             \Elcreator\aCloudflare\Console\DoctorCommand::class,
             \Elcreator\aCloudflare\Console\ServerCommand::class,
         ])

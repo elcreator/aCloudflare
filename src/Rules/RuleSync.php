@@ -224,7 +224,7 @@ class RuleSync
     }
 
     /** @return list<string> */
-    private static function withWww(array $hosts): array
+    public static function withWww(array $hosts): array
     {
         $all = [];
 

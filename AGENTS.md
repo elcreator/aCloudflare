@@ -9,7 +9,7 @@ notes, kept outside git; when it is absent, the code, its docblocks and this fil
 
 ```
 config/aCloudflare.php       merged under cms.settings.aCloudflare (site override: core/custom/config/cms/settings/aCloudflare.php)
-database/migrations/         acf_purge_jobs (+zone_id), acf_ip_actions (+zone_id), acf_state; permissions acloudflare, acloudflare_manage
+database/migrations/         acf_purge_jobs (+zone_id), acf_ip_actions (+zone_id), acf_state, acf_redirects; permissions acloudflare, acloudflare_manage
 lang/en/global.php           the only locale; other locales are produced by a translator afterwards
 views/                       page.blade.php (module page, plain Blade + inline JS; evo-ui assets only when present), denied.blade.php
 src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here.
@@ -54,6 +54,10 @@ src/Security/                Turnstile (widget + siteverify, plain Guzzle, handl
 src/Support/                 also TurnstileKeys (site key + secret, like the token), SecretFile (shared safe atomic write)
 src/Images/                  CfImage (URL/srcset/tag + every template entry point), ImageHooks (Blade, Latte), LatteExtension
                              (file-guarded on Latte\Extension), Quota (images x widths estimate)
+src/Redirects/               Sources (package list, sSeo s_redirects, move log, weblinks; validation), RedirectList
+                             (acf_redirects + recordMove), RedirectSync (Single Redirects preview/apply/remove, quota),
+                             RedirectSyncJob (`redirects_sync`), NotFoundSuggestions (aAnalytics 404 report -> sSeo / list)
+src/Console/RedirectsCommand cloudflare:redirects --preview|--apply [--queue]|--remove [--zone=]
 src/Origin/                  Snippets (nginx, Apache, firewall + refresh script + timer, AOP: text only), CertificateCheck
 src/Console/ServerCommand    cloudflare:server --nginx|--apache|--firewall[=nftables|ufw|iptables]|--aop (prints only)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
@@ -333,10 +337,40 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `aCloudflare.origin.certificate` (`fn(host): PEM|parsed array|null`; tests/helpers binds a null source), default
   `origin.certificate_file` or a TLS handshake to `origin.tls_address` with SNI. SSL mode from the stored doctor report.
   `network()` also adds `OriginCheck::images()` (keys `images:<zone>`, `images_quota`; folder scan, so never on render).
+- **Redirects at the edge** (`Redirects\RedirectSync`, phase `http_request_dynamic_redirect`, one rule per redirect,
+  ref `acloudflare_redirect_` + sha1(hosts|path) so a new target is a PATCH). `PhaseRules::sync()` accepts a ref
+  **prefix** for ownership; foreign rules are never sent, stale own rules are deleted. Sources in priority order (first
+  wins per zone+hosts+path): package list (manual, suggestion), sSeo (`class_exists` + `s_redirects`; columns
+  `old_url/new_url/type/site_key` UNVERIFIED; site_key = a ZoneMap entry key -> that site's hosts, else the old URL's
+  host, else every zone), `move` rows, published weblinks (`type = reference`, content id / `[~id~]` anywhere / URL;
+  status `redirects.weblink_status` 302 like the core; always host-less). Old addresses: path only
+  (query/fragment/`*`/quotes/backslash/space skipped with a reason, shown on the tab); targets live in
+  `action_parameters` only. **Targets stay site paths** (`Sources::resolveTarget`: `[~id~]` -> document path, a URL on a
+  local host -> its path) and get `https://<rule host>` in `RedirectSync::targetOn()` (the item's host, else the first
+  non-www host of the scope): the console/worker builds CMS URLs on `http://localhost/`, and a test proves the console
+  build has the same hash as the manager's. Quota: never hardcoded; a refusal
+  whose message names a number (`ApiException::limit()`, "N out of M", "quota|limit|maximum ... N") stores
+  acf_state `redirect_limits[zone]`, recounts foreign rules, cuts the list (priority order) and syncs once more ->
+  status `limited` with a plain message kept in acf_state `redirect_rules.zones[<id>].error` (rendered after reload).
+  Without a number: `failed` with Cloudflare's text. Single Redirects field names UNVERIFIED (`from_value.status_code`,
+  `target_url.value`, `preserve_query_string`); quota wording UNVERIFIED (FakeCloudflare `redirectLimit` mimics it).
+- **Move log**: `DocumentEvents` (alias/parent change on save, move) calls `RedirectList::recordMove(oldUrl, id)` when
+  the page was public before and after (`redirects.log_moves`). The target is stored as `[~id~]`: during the save
+  `makeUrl()` still answers the old URL. Rows targeting the old URL are repointed to `[~id~]` (no chains); a row that
+  resolves to its own address (moved back) is skipped as `loop`. Queues `redirects_sync` when redirect state exists.
+  Only the document itself (descendants are not logged).
+- **404 suggestions** (`Signals::notFoundReport`, rows read as `{path|url, hits|count, referrers|top_referrers}`):
+  only paths passing `Sources::reason()`, minus redirected and dismissed (acf_state `redirect_suggestions_dismissed`).
+  Accept -> plain insert into `s_redirects` (site_key `default`, sSeo model events do not fire) when sSeo is available,
+  else `acf_redirects` source `suggestion`. Routes: POST `/redirects/save` (`old`, `target`, `status`, `host?`),
+  `/redirects/delete` (`id`), `/redirects/apply` (`zone?`), `/redirects/remove` (`confirm`),
+  `/redirects/suggestion/accept` (`path`, `target`, `status`), `/redirects/suggestion/dismiss` (`path`). List changes
+  queue `redirects_sync` (key `acloudflare:redirects`) once redirect state exists. TokenCheck probes `single_redirect`
+  (GET of the phase entrypoint, 404 = granted), feature `redirects`.
 - **Blade**: never mix `@php(...)` with `@php ... @endphp` blocks in one view (the inline form then swallows the file).
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
-  `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted, contentType, cacheable, template, pagetitle, content;
+  `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, type, published, deleted, contentType, cacheable, template, pagetitle, content;
   `site_templates`, `site_htmlsnippets`, `site_snippets`, `system_eventnames` exist with the scanned columns. Console detection
   asks the app (`AcfTestApp::$console`), never `PHP_SAPI`. Commands are run with `setLaravel($app)` + `run()`.
 

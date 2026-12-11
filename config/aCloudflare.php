@@ -112,6 +112,19 @@ return [
         ],
     ],
 
+    'redirects' => [
+        // Published weblink documents become edge redirects (the core answers them with a 302).
+        'weblinks' => true,
+        'weblink_status' => 302,
+        'weblinks_limit' => 500,
+        // A document whose alias or parent changes gets a 301 from its old URL (package list).
+        'log_moves' => true,
+        // Keep ?query=... of the visitor on the target.
+        'preserve_query' => true,
+        // aAnalytics 404 hits of this many days are offered as suggestions.
+        'suggestion_days' => 30,
+    ],
+
     'analytics' => [
         // Seconds GraphQL Analytics figures are kept before the next fetch (manager visits refresh
         // them after the response; the page never waits on Cloudflare).

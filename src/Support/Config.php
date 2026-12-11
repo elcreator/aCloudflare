@@ -277,6 +277,43 @@ final class Config
         return array_values(array_filter(array_map(static fn ($v) => trim((string) $v), $items), static fn ($v) => $v !== ''));
     }
 
+    /** Sync published weblink documents to the edge as redirects. */
+    public static function redirectsWeblinks(): bool
+    {
+        return (bool) static::get('redirects.weblinks', true);
+    }
+
+    /** The core answers a weblink with a 302; the edge does the same unless told otherwise. */
+    public static function redirectsWeblinkStatus(): int
+    {
+        $code = (int) static::get('redirects.weblink_status', 302);
+
+        return in_array($code, [301, 302, 303, 307, 308], true) ? $code : 302;
+    }
+
+    public static function redirectsWeblinksLimit(): int
+    {
+        return max(0, (int) static::get('redirects.weblinks_limit', 500));
+    }
+
+    /** Log a 301 from the old URL when a document's alias or parent changes. */
+    public static function redirectsLogMoves(): bool
+    {
+        return (bool) static::get('redirects.log_moves', true);
+    }
+
+    /** Keep the visitor's query string on the redirect target. */
+    public static function redirectsPreserveQuery(): bool
+    {
+        return (bool) static::get('redirects.preserve_query', true);
+    }
+
+    /** Days of aAnalytics 404 hits offered as redirect suggestions. */
+    public static function redirectsSuggestionDays(): int
+    {
+        return max(1, min(365, (int) static::get('redirects.suggestion_days', 30)));
+    }
+
     /** Seconds stored GraphQL Analytics figures count as fresh (a failed fetch is retried after a fifth of it). */
     public static function analyticsCacheTtl(): int
     {

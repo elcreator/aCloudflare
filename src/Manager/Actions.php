@@ -14,6 +14,10 @@ use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Redirects\RedirectList;
+use Elcreator\aCloudflare\Redirects\RedirectSync;
+use Elcreator\aCloudflare\Redirects\Sources;
+use Elcreator\aCloudflare\Redirects\NotFoundSuggestions;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Security\Panic;
@@ -395,6 +399,161 @@ final class Actions
         }
 
         return ['user' => BypassRegistry::user(), 'queued' => $queued];
+    }
+
+    /**
+     * The Redirects tab: sources, the rules per zone as they would be sent, what was applied, the
+     * package list and 404 suggestions. No API call.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function redirects(): array
+    {
+        $this->authorize(self::VIEW);
+
+        return Dashboard::redirects($this->redirectSync(), self::may(self::MANAGE));
+    }
+
+    /**
+     * Add (or replace the target of) a redirect in the package list.
+     *
+     * @return array{id: int, queued: bool}
+     * @throws ActionException
+     */
+    public function saveRedirect(mixed $old, mixed $target, mixed $status = 301, mixed $host = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        [$path, $url, $code, $oldHost] = self::redirectInput($old, $target, $status);
+        $host = self::parseHost($host) ?? $oldHost;
+        $id = RedirectList::put($host, $path, $url, $code, 'manual');
+
+        return ['id' => $id, 'queued' => $this->queueRedirects()];
+    }
+
+    /**
+     * @return array{deleted: bool, queued: bool}
+     * @throws ActionException
+     */
+    public function deleteRedirect(mixed $id): array
+    {
+        $this->authorize(self::MANAGE);
+
+        if (!is_numeric($id) || (int) $id <= 0) {
+            throw ActionException::invalid(['id' => Lang::get('redirects_invalid_id')]);
+        }
+
+        if (!RedirectList::delete((int) $id)) {
+            throw new ActionException('nothing', Lang::get('redirects_invalid_id'), 422);
+        }
+
+        return ['deleted' => true, 'queued' => $this->queueRedirects()];
+    }
+
+    /**
+     * Send the redirect rules (only the package's own) now.
+     *
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function applyRedirects(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->redirectSync()->apply(self::parseZone($zone)));
+    }
+
+    /**
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public function removeRedirects(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return self::ruleOutcome($this->redirectSync()->remove(self::parseZone($zone)));
+    }
+
+    /**
+     * A 404 suggestion becomes a redirect: in sSeo when it is installed, else in the package list.
+     *
+     * @return array{stored: string, queued: bool}
+     * @throws ActionException
+     */
+    public function acceptRedirectSuggestion(mixed $path, mixed $target, mixed $status = 301): array
+    {
+        $this->authorize(self::MANAGE);
+
+        [$old, $url, $code] = self::redirectInput($path, $target, $status);
+        $stored = (new NotFoundSuggestions())->accept($old, $url, $code);
+
+        return ['stored' => $stored, 'queued' => $this->queueRedirects()];
+    }
+
+    /** @throws ActionException */
+    public function dismissRedirectSuggestion(mixed $path): void
+    {
+        $this->authorize(self::MANAGE);
+
+        $address = is_string($path) ? Sources::oldAddress($path) : null;
+
+        if ($address === null) {
+            throw ActionException::invalid(['path' => Lang::get('redirects_invalid_old')]);
+        }
+
+        NotFoundSuggestions::dismiss($address['path']);
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: int, 3: string} old path, target, status, old host ('' for a path)
+     * @throws ActionException
+     */
+    private static function redirectInput(mixed $old, mixed $target, mixed $status): array
+    {
+        $errors = [];
+        $reason = is_string($old) ? Sources::reason($old) : 'invalid';
+        $address = $reason === null ? Sources::oldAddress((string) $old) : null;
+
+        if ($address === null) {
+            $key = 'redirects_reason_' . ($reason ?? 'invalid');
+            $errors['old'] = Lang::get($key);
+        }
+
+        // Stored as typed (a site path stays relative to the redirect's host); only its shape is checked here.
+        $url = is_string($target) && Sources::target($target, null, new UrlBuilder('https://site.invalid/')) !== null ? trim($target) : null;
+
+        if ($url === null) {
+            $errors['target'] = Lang::get('redirects_invalid_target');
+        }
+
+        $code = is_numeric($status) ? (int) $status : 0;
+
+        if (!in_array($code, Sources::STATUSES, true)) {
+            $errors['status'] = Lang::get('redirects_invalid_status', ['codes' => implode(', ', Sources::STATUSES)]);
+        }
+
+        if ($errors !== []) {
+            throw ActionException::invalid($errors);
+        }
+
+        return [$address['path'], $url, $code, $address['host']];
+    }
+
+    /** Re-sync in the background when redirect rules were ever applied. */
+    private function queueRedirects(): bool
+    {
+        if (RedirectSync::state() === []) {
+            return false;
+        }
+
+        try {
+            Dispatcher::push(RedirectSync::JOB, [], RedirectSync::KEY, self::userId());
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -846,6 +1005,20 @@ final class Actions
         }
 
         return new ZoneDoctor(null, $this->zones, $this->tokens);
+    }
+
+    private function redirectSync(): RedirectSync
+    {
+        try {
+            $container = Container::getInstance();
+
+            if ($container->bound(RedirectSync::class)) {
+                return $container->make(RedirectSync::class);
+            }
+        } catch (\Throwable) {
+        }
+
+        return new RedirectSync(null, $this->zones, null, $this->tokens);
     }
 
     private function ruleSync(): RuleSync

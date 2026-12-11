@@ -47,11 +47,12 @@ final class PhaseRules
 
     /**
      * @param list<array<string, mixed>> $desired in order, each with a `ref` from `$refs`
-     * @param list<string> $refs every ref this package owns in the phase (absent ones are deleted)
+     * @param list<string>|string $refs every ref this package owns in the phase (absent ones are
+     *        deleted), or a ref prefix when the refs are made per item (one rule per redirect)
      * @return array{changes: array<string, string>, ruleset: array<string, mixed>, foreign: int}
      * @throws ApiException
      */
-    public function sync(string $zone, string $phase, array $desired, array $refs): array
+    public function sync(string $zone, string $phase, array $desired, array|string $refs): array
     {
         $base = 'zones/' . $zone . '/rulesets';
         $changes = [];
@@ -126,10 +127,16 @@ final class PhaseRules
         return ['changes' => $changes, 'ruleset' => is_array($last) ? $last : $ruleset, 'foreign' => $foreign];
     }
 
-    /** Whether a rule from Cloudflare carries one of the package's refs. */
-    public static function owned(mixed $rule, array $refs): bool
+    /** Whether a rule from Cloudflare carries one of the package's refs (or the ref prefix). */
+    public static function owned(mixed $rule, array|string $refs): bool
     {
-        return is_array($rule) && in_array((string) ($rule['ref'] ?? ''), $refs, true);
+        if (!is_array($rule)) {
+            return false;
+        }
+
+        $ref = (string) ($rule['ref'] ?? '');
+
+        return is_string($refs) ? $refs !== '' && str_starts_with($ref, $refs) : in_array($ref, $refs, true);
     }
 
     /** The id of the rule with that ref in a ruleset answer ('' when absent). */

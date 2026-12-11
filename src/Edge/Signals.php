@@ -106,6 +106,63 @@ final class Signals
         }
     }
 
+    /**
+     * 404 paths aAnalytics counted in the range, busiest first: `{path, hits, referrers}` each,
+     * read defensively (`url`/`count`/`top_referrers` are accepted too). Null when aAnalytics
+     * cannot say.
+     *
+     * @return list<array{path: string, hits: int, referrers: list<string>}>|null
+     */
+    public static function notFoundReport(\DateTimeInterface $from, \DateTimeInterface $to, int $limit = 100): ?array
+    {
+        $signals = self::get();
+
+        if ($signals === null || !method_exists($signals, 'notFoundReport')) {
+            return null;
+        }
+
+        try {
+            $report = $signals->notFoundReport($from, $to, $limit);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (!is_array($report)) {
+            return null;
+        }
+
+        $rows = [];
+
+        foreach ($report as $row) {
+            $row = is_object($row) ? (array) $row : $row;
+
+            if (!is_array($row)) {
+                continue;
+            }
+
+            $path = $row['path'] ?? $row['url'] ?? null;
+
+            if (!is_string($path) || trim($path) === '') {
+                continue;
+            }
+
+            $referrers = [];
+
+            foreach ((array) ($row['referrers'] ?? $row['top_referrers'] ?? []) as $key => $referrer) {
+                // A list of strings, a map referrer => hits, or rows with a `referrer`/`url` field.
+                $name = is_string($referrer) ? $referrer : (is_array($referrer) ? ($referrer['referrer'] ?? $referrer['url'] ?? null) : (is_string($key) ? $key : null));
+
+                if (is_string($name) && $name !== '') {
+                    $referrers[] = mb_substr($name, 0, 300);
+                }
+            }
+
+            $rows[] = ['path' => trim($path), 'hits' => max(0, (int) ($row['hits'] ?? $row['count'] ?? 0)), 'referrers' => array_slice($referrers, 0, 3)];
+        }
+
+        return $rows;
+    }
+
     /** True when aAnalytics says the address is a verified good bot (read defensively). */
     public static function isVerifiedBot(string $ip): bool
     {

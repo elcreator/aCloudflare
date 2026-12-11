@@ -109,6 +109,7 @@ function acfCreateCmsTables(Capsule $capsule): void
         $table->increments('id');
         $table->unsignedInteger('parent')->default(0);
         $table->string('alias', 245)->default('');
+        $table->string('type', 20)->default('document');
         $table->boolean('published')->default(true);
         $table->boolean('deleted')->default(false);
         $table->string('contentType', 50)->default('text/html');
@@ -178,7 +179,7 @@ function acfReset(): AcfTestApp
     acfBoot();
     AcfTestCore::reset();
 
-    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'system_cli_tasks', 'site_content', 'site_templates', 'site_htmlsnippets', 'site_snippets', 'system_eventnames'] as $table) {
+    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'acf_redirects', 'system_cli_tasks', 'site_content', 'site_templates', 'site_htmlsnippets', 'site_snippets', 'system_eventnames'] as $table) {
         if (Schema::hasTable($table)) {
             Capsule::table($table)->delete();
         }

@@ -14,7 +14,10 @@ it('creates the purge job, IP action and state tables', function () {
         ->and(Schema::hasColumns('acf_ip_actions', [
             'id', 'ip', 'zone_id', 'mode', 'note', 'source', 'cf_rule_id', 'expires_at', 'lifted_at', 'created_at', 'updated_at',
         ]))->toBeTrue()
-        ->and(Schema::hasColumns('acf_state', ['key', 'value', 'updated_at']))->toBeTrue();
+        ->and(Schema::hasColumns('acf_state', ['key', 'value', 'updated_at']))->toBeTrue()
+        ->and(Schema::hasColumns('acf_redirects', [
+            'id', 'host', 'old_path', 'target', 'status', 'source', 'document_id', 'enabled', 'created_at', 'updated_at',
+        ]))->toBeTrue();
 });
 
 it('stores a purge job with defaults', function () {
@@ -63,6 +66,7 @@ it('rolls back cleanly and comes back', function () {
     }
 
     expect(Schema::hasTable('acf_purge_jobs'))->toBeFalse()
+        ->and(Schema::hasTable('acf_redirects'))->toBeFalse()
         ->and(Schema::hasTable('acf_ip_actions'))->toBeFalse()
         ->and(Schema::hasTable('acf_state'))->toBeFalse()
         ->and(Capsule::table('permissions')->where('key', 'like', 'acloudflare%')->count())->toBe(0)

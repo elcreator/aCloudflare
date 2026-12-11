@@ -77,7 +77,7 @@
 @endif
 
 <nav class="acf-tabs" role="tablist">
-    @foreach (['overview', 'rules', 'doctor', 'security', 'analytics'] as $tab)
+    @foreach (['overview', 'rules', 'redirects', 'doctor', 'security', 'analytics'] as $tab)
         <button type="button" role="tab" data-acf-tab="{{ $tab }}" aria-selected="{{ $tab === 'overview' ? 'true' : 'false' }}">{{ $t('tab_' . $tab) }}</button>
     @endforeach
 </nav>
@@ -861,6 +861,171 @@
                 @endforeach
                 </tbody>
             </table>
+        </div>
+    </div>
+</section>
+
+@php $rd = $d['redirects']; @endphp
+<section class="acf-panel" data-acf-panel="redirects" hidden>
+    <div class="acf-grid">
+        <div class="acf-card acf-wide">
+            <p>{{ $t('redirects_intro') }}</p>
+            <p class="acf-muted">
+                {{ $t($rd['sseo'] ? 'redirects_sseo_on' : 'redirects_sseo_off') }}
+                {{ $t($rd['weblinks'] ? 'redirects_weblinks_on' : 'redirects_weblinks_off') }}
+                {{ $t($rd['log_moves'] ? 'redirects_moves_on' : 'redirects_moves_off') }}
+            </p>
+            @if ($rd['zones'] === [])
+                <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+            @elseif ($manage)
+                <div class="acf-row">
+                    <button type="button" class="acf-btn acf-primary" data-acf-post="redirects/apply">{{ $t('redirects_apply') }}</button>
+                    <button type="button" class="acf-btn acf-danger" data-acf-post="redirects/remove" data-acf-data="{{ json_encode(['confirm' => '1']) }}" data-acf-confirm="{{ $t('redirects_remove_confirm') }}">{{ $t('redirects_remove') }}</button>
+                </div>
+            @endif
+        </div>
+
+        @foreach ($rd['zones'] as $rz)
+            <div class="acf-card acf-wide" data-acf-redirect-zone="{{ $rz['zone'] }}">
+                <h2>{{ $t('rules_zone', ['zone' => $rz['zone']]) }}</h2>
+                <p>
+                    @if ($rz['applied_at'])
+                        <span class="acf-badge acf-{{ $rz['current'] ? 'yes' : 'unknown' }}">{{ $rz['current'] ? $t('rules_state_current') : $t('rules_state_outdated') }}</span>
+                        <span class="acf-muted">{{ $t('redirects_live', ['live' => $rz['live']]) }} · {{ $t('rules_applied_at', ['at' => $rz['applied_at']]) }}</span>
+                    @else
+                        <span class="acf-badge">{{ $t('waf_never') }}</span>
+                    @endif
+                    @if ($rz['limit'] !== null)
+                        <span class="acf-muted">{{ $t('redirects_limit_known', ['limit' => $rz['limit'], 'foreign' => $rz['foreign']]) }}</span>
+                    @endif
+                </p>
+                @if ($rz['error'])
+                    <p class="acf-notice acf-error" data-acf-redirect-error>{{ $rz['error'] }}</p>
+                @endif
+                @if ($rz['items'] === [] && $rz['over'] === [])
+                    <p class="acf-muted">{{ $t('redirects_none') }}</p>
+                @else
+                    <table>
+                        <thead><tr><th>{{ $t('redirects_old') }}</th><th>{{ $t('redirects_target') }}</th><th>{{ $t('redirects_status') }}</th><th>{{ $t('redirects_source') }}</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach ($rz['items'] as $item)
+                            <tr>
+                                <td><code>{{ $item['path'] }}</code></td>
+                                <td><code>{{ $item['target'] }}</code></td>
+                                <td>{{ $item['status'] }}</td>
+                                <td>{{ $t('redirects_source_' . $item['source']) }}</td>
+                                <td></td>
+                            </tr>
+                        @endforeach
+                        @foreach ($rz['over'] as $item)
+                            <tr data-acf-redirect-over>
+                                <td><code>{{ $item['path'] }}</code></td>
+                                <td><code>{{ $item['target'] }}</code></td>
+                                <td>{{ $item['status'] }}</td>
+                                <td>{{ $t('redirects_source_' . $item['source']) }}</td>
+                                <td><span class="acf-badge acf-no">{{ $t('redirects_over_limit') }}</span></td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                @endif
+                <details><summary>{{ $t('rules_sent') }}</summary>
+                    <pre><code>{{ json_encode($rz['rules'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</code></pre>
+                </details>
+            </div>
+        @endforeach
+
+        @if ($rd['skipped'] !== [])
+            <div class="acf-card acf-wide">
+                <h2>{{ $t('redirects_skipped') }}</h2>
+                <table>
+                    <thead><tr><th>{{ $t('redirects_source') }}</th><th>{{ $t('redirects_value') }}</th><th>{{ $t('redirects_reason') }}</th></tr></thead>
+                    <tbody>
+                    @foreach (array_slice($rd['skipped'], 0, 100) as $sk)
+                        <tr>
+                            <td>{{ $t('redirects_source_' . $sk['source']) }}</td>
+                            <td><code>{{ $sk['value'] }}</code></td>
+                            <td>{{ $t('redirects_reason_' . $sk['reason']) }}</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+
+        <div class="acf-card acf-wide">
+            <h2>{{ $t('redirects_list') }}</h2>
+            <p class="acf-muted">{{ $t('redirects_list_hint') }}</p>
+            @if ($rd['list'] !== [])
+                <table>
+                    <thead><tr><th>{{ $t('redirects_old') }}</th><th>{{ $t('redirects_target') }}</th><th>{{ $t('redirects_status') }}</th><th>{{ $t('redirects_source') }}</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach ($rd['list'] as $row)
+                        <tr data-acf-redirect-row="{{ $row['id'] }}">
+                            <td>@if ($row['host'] !== '')<span class="acf-muted">{{ $row['host'] }}</span>@endif<code>{{ $row['old_path'] }}</code></td>
+                            <td><code>{{ $row['target'] }}</code></td>
+                            <td>{{ $row['status'] }}</td>
+                            <td>{{ $t('redirects_source_' . $row['source']) }}</td>
+                            <td>
+                                @if ($manage)
+                                    <button type="button" class="acf-btn" data-acf-post="redirects/delete" data-acf-data="{{ json_encode(['id' => $row['id']]) }}">{{ $t('redirects_delete') }}</button>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endif
+            @if ($manage)
+                <form data-acf-form="redirects/save" autocomplete="off">
+                    <div class="acf-row">
+                        <input type="text" name="old" placeholder="{{ $t('redirects_old') }}" aria-label="{{ $t('redirects_old') }}" style="max-width:18em">
+                        <input type="text" name="target" placeholder="{{ $t('redirects_target') }}" aria-label="{{ $t('redirects_target') }}" style="max-width:24em">
+                        <select name="status" aria-label="{{ $t('redirects_status') }}">
+                            @foreach ([301, 302, 307, 308] as $code)
+                                <option value="{{ $code }}">{{ $code }}</option>
+                            @endforeach
+                        </select>
+                        <button type="submit" class="acf-btn acf-primary">{{ $t('redirects_add') }}</button>
+                    </div>
+                </form>
+            @endif
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-redirect-suggestions>
+            <h2>{{ $t('redirects_suggestions') }}</h2>
+            @if (!$rd['suggestions']['available'])
+                <p class="acf-muted">{{ $t('redirects_suggestions_off') }}</p>
+            @elseif ($rd['suggestions']['items'] === [])
+                <p class="acf-muted">{{ $t('redirects_suggestions_none', ['days' => $rd['days']]) }}</p>
+            @else
+                <p class="acf-muted">{{ $t($rd['sseo'] ? 'redirects_suggestions_to_sseo' : 'redirects_suggestions_to_list', ['days' => $rd['days']]) }}</p>
+                <table>
+                    <thead><tr><th>{{ $t('redirects_old') }}</th><th>{{ $t('redirects_hits') }}</th><th>{{ $t('redirects_referrers') }}</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach ($rd['suggestions']['items'] as $sg)
+                        <tr>
+                            <td><code>{{ $sg['path'] }}</code></td>
+                            <td>{{ $sg['hits'] }}</td>
+                            <td>@foreach ($sg['referrers'] as $ref)<div class="acf-muted">{{ $ref }}</div>@endforeach</td>
+                            <td>
+                                @if ($manage)
+                                    <form data-acf-form="redirects/suggestion/accept" autocomplete="off">
+                                        <div class="acf-row">
+                                            <input type="hidden" name="path" value="{{ $sg['path'] }}">
+                                            <input type="text" name="target" placeholder="{{ $t('redirects_target') }}" aria-label="{{ $t('redirects_target') }}" style="max-width:18em">
+                                            <input type="hidden" name="status" value="301">
+                                            <button type="submit" class="acf-btn acf-primary">{{ $t('security_accept') }}</button>
+                                            <button type="button" class="acf-btn" data-acf-post="redirects/suggestion/dismiss" data-acf-data="{{ json_encode(['path' => $sg['path']]) }}">{{ $t('page_dismiss') }}</button>
+                                        </div>
+                                    </form>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endif
         </div>
     </div>
 </section>
