@@ -3,6 +3,9 @@
 namespace Elcreator\aCloudflare\Manager;
 
 use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Doctor\OriginCheck;
+use Elcreator\aCloudflare\Doctor\TemplateScan;
+use Elcreator\aCloudflare\Doctor\ZoneDoctor;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
@@ -357,6 +360,116 @@ final class Actions
         }
 
         return ['user' => BypassRegistry::user(), 'queued' => $queued];
+    }
+
+    /**
+     * The Doctor tab: the stored zone report, local origin checks and the stored network and
+     * template results. No API or network call.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function doctor(): array
+    {
+        $this->authorize(self::VIEW);
+
+        return Dashboard::doctor(self::may(self::MANAGE));
+    }
+
+    /**
+     * Read every mapped zone's settings now (GET only) and store the report.
+     *
+     * @return array{zones: list<array<string, mixed>>}
+     * @throws ActionException
+     */
+    public function runDoctor(mixed $zone = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $zone = self::parseZone($zone);
+
+        if ($this->zones->zoneIds() === []) {
+            throw new ActionException('nothing', Lang::get('rules_no_zone'), 422);
+        }
+
+        $this->doctorFor()->run($zone);
+
+        return ['zones' => ZoneDoctor::report(true)];
+    }
+
+    /**
+     * Set one recommended zone setting. Only the key is taken from the caller; the value is the
+     * doctor's own.
+     *
+     * @return array<string, mixed> the fix outcome (`status` fixed|unchanged|read_only|unavailable|failed)
+     * @throws ActionException
+     */
+    public function fixSetting(mixed $zone, mixed $key): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $zone = self::parseZone($zone);
+
+        if ($zone === null) {
+            throw ActionException::invalid(['zone' => Lang::get('zones_invalid_id')]);
+        }
+
+        if (!is_string($key) || !isset(ZoneDoctor::RECOMMENDATIONS[$key])) {
+            throw ActionException::invalid(['key' => Lang::get('doctor_invalid_key')]);
+        }
+
+        try {
+            return $this->doctorFor()->fix($zone, $key);
+        } catch (\InvalidArgumentException $e) {
+            throw ActionException::invalid(match ($e->getMessage()) {
+                'zone' => ['zone' => Lang::get('doctor_invalid_zone')],
+                'unchecked' => ['key' => Lang::get('doctor_invalid_unchecked')],
+                default => ['key' => Lang::get('doctor_invalid_key')],
+            });
+        }
+    }
+
+    /**
+     * Fetch the site through Cloudflare and look up the www name now; the outcome is stored.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function checkOrigin(): array
+    {
+        $this->authorize(self::MANAGE);
+
+        return OriginCheck::make()->network();
+    }
+
+    /**
+     * Scan templates, chunks and snippets for output that must not be edge-cached; stored.
+     *
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public function scanTemplates(): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $scan = (new TemplateScan())->scan() + ['checked_at' => date(DATE_ATOM)];
+        State::put(Dashboard::TEMPLATE_SCAN, $scan);
+
+        return $scan;
+    }
+
+    private function doctorFor(): ZoneDoctor
+    {
+        try {
+            $container = Container::getInstance();
+
+            if ($container->bound(ZoneDoctor::class)) {
+                return $container->make(ZoneDoctor::class);
+            }
+        } catch (\Throwable) {
+        }
+
+        return new ZoneDoctor(null, $this->zones, $this->tokens);
     }
 
     private function ruleSync(): RuleSync

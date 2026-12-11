@@ -36,7 +36,9 @@ src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandF
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
 src/Rules/                   BypassRegistry (exclusions from every source), Adapters (soft package table),
                              CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`)
-src/Console/                 also RulesCommand (cloudflare:rules), PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
+src/Doctor/                  ZoneDoctor (zone settings vs recommendations, one-click fix), TemplateScan (documents not to
+                             edge-cache), OriginCheck (local CMS/origin checks + edge fetch through a plain Guzzle client)
+src/Console/                 also DoctorCommand (cloudflare:doctor), RulesCommand (cloudflare:rules), PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
                              IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min)
 src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
                              Policy (never-block guard), IpActionJob (`ip_action`), ThreatListener (aAnalytics events),
@@ -203,9 +205,30 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `rules_bypass_user`; saving it queues `rules_sync` (key `acloudflare:rules`) when a rule is live. Manager routes:
   POST `/rules/apply` (`zone?`), `/rules/remove` (`confirm`=1), `/rules/bypass` (`paths`, `cookies`, `query_params`
   text). Only Free-plan operators (no regex `matches`); expression length is shown, not capped.
+- **Settings doctor** (`Doctor\ZoneDoctor`): `run()` sends GETs only (`zones/<id>/settings` + Smart Tiered Cache at
+  `cache/tiered_cache_smart_topology_enable`, which is not under `settings/`) and stores acf_state `settings_doctor`
+  `{zones: {<id>: {checked_at, error, can_edit, items: {key: {value, editable, status ok|warn|bad|unavailable, fix}}}}}`.
+  `fix($zone, $key)` takes only the key: the value comes from `RECOMMENDATIONS` (SSL steps Flexible/off -> Full ->
+  Strict, never straight to Strict), the zone must be mapped and checked; the cached item is updated from the PATCH
+  answer (no re-read). Edit right cannot be probed (the token check GET proves Read only): an auth refusal of a PATCH
+  sets `can_edit = false` (read-only report, no buttons, later fixes send nothing) until the next `run()`. Absent or
+  `editable: false` settings are `unavailable`, never a failure. Nothing is ever changed without a click /
+  `cloudflare:doctor --fix=<key> --zone=<id>`. Setting ids/values are UNVERIFIED against a live zone.
+- **Template scan** (`Doctor\TemplateScan`): `[!x!]`, `csrf_token()`/`@csrf`/`csrf_field()`, calls of snippets with
+  `sendRedirect(` in DB templates, their Blade view (`tpl-<id>` / alias via the view factory, seam), chunks (fixed
+  point over chunk-in-chunk) and document content; only published, cacheable, text/html documents; per template a
+  count + sample. Result stored by the page in acf_state `doctor_templates` (`Dashboard::TEMPLATE_SCAN`).
+- **Origin check** (`Doctor\OriginCheck`): `local()` = CLI site URL (`purge.site_url`, else acf_state `cli_site_url`
+  recorded by `cloudflare:doctor` in console), worker mode, real IP on/visible, `EnsureNotThrottled` in
+  `cms.auth.pipeline` (recommended only once the IP is visible; never written), core additions by detection
+  (`system_eventnames` rows, a TrustedProxies class/constant; no version promises). `network()` uses a plain Guzzle
+  client (handler binding `aCloudflare.origin.handler`), never `Api\Client` (the token must not reach the site); DNS
+  through a `$resolves` seam; stored in acf_state `network_check`. The page data (`Dashboard::doctor`) makes no API
+  or network call; POST `/doctor/run` (`zone?`), `/doctor/fix` (`zone`, `key`), `/doctor/origin`, `/doctor/scan`.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
-  `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted. Console detection
+  `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted, contentType, cacheable, template, pagetitle, content;
+  `site_templates`, `site_htmlsnippets`, `site_snippets`, `system_eventnames` exist with the scanned columns. Console detection
   asks the app (`AcfTestApp::$console`), never `PHP_SAPI`. Commands are run with `setLaravel($app)` + `run()`.
 
 ## Tests

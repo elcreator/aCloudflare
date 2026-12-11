@@ -109,6 +109,28 @@ final class ApiController extends Controller
         ));
     }
 
+    /** Optional `zone` (id). Reads settings only. */
+    public function runDoctor(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->runDoctor($this->zone($request)));
+    }
+
+    /** `zone` and `key` (a recommendation); the value is the doctor's, never posted. */
+    public function fixSetting(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['fix' => $this->actions()->fixSetting($this->zone($request), $request->input('key'))]);
+    }
+
+    public function checkOrigin(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['origin' => $this->actions()->checkOrigin()]);
+    }
+
+    public function scanTemplates(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['templates' => $this->actions()->scanTemplates()]);
+    }
+
     /** Raw: Actions validates it (a non-string is refused, not read as "every zone"). */
     private function zone(Request $request): mixed
     {

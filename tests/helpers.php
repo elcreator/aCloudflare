@@ -110,6 +110,33 @@ function acfCreateCmsTables(Capsule $capsule): void
         $table->boolean('deleted')->default(false);
         $table->string('contentType', 50)->default('text/html');
         $table->unsignedInteger('cacheable')->default(1);
+        $table->unsignedInteger('template')->default(0);
+        $table->string('pagetitle', 255)->default('');
+        $table->text('content')->nullable();
+    });
+
+    $schema->create('site_templates', function (Blueprint $table) {
+        $table->increments('id');
+        $table->string('templatename')->default('');
+        $table->string('templatealias')->default('');
+        $table->text('content')->nullable();
+    });
+
+    $schema->create('site_htmlsnippets', function (Blueprint $table) {
+        $table->increments('id');
+        $table->string('name', 100)->default('');
+        $table->text('snippet')->nullable();
+    });
+
+    $schema->create('site_snippets', function (Blueprint $table) {
+        $table->increments('id');
+        $table->string('name', 50)->default('');
+        $table->text('snippet')->nullable();
+    });
+
+    $schema->create('system_eventnames', function (Blueprint $table) {
+        $table->increments('id');
+        $table->string('name', 50)->default('');
     });
 
     $schema->create('system_cli_tasks', function (Blueprint $table) {
@@ -148,7 +175,7 @@ function acfReset(): AcfTestApp
     acfBoot();
     AcfTestCore::reset();
 
-    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'system_cli_tasks', 'site_content'] as $table) {
+    foreach (['acf_purge_jobs', 'acf_ip_actions', 'acf_state', 'system_cli_tasks', 'site_content', 'site_templates', 'site_htmlsnippets', 'site_snippets', 'system_eventnames'] as $table) {
         if (Schema::hasTable($table)) {
             Capsule::table($table)->delete();
         }

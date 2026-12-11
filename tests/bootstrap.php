@@ -114,6 +114,13 @@ final class AcfTestCore
         }
     }
 
+    public function getVersionData($data = null)
+    {
+        $version = ['version' => '3.5.12'];
+
+        return $data !== null ? ($version[$data] ?? null) : $version;
+    }
+
     public function makeUrl($id, $alias = '', $args = '', $scheme = '')
     {
         return self::$urls[(int) $id] ?? '';
