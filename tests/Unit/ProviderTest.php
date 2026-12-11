@@ -113,3 +113,37 @@ it('loads its early file once and without the CMS', function () {
 
     expect($result)->toBeNull();
 });
+
+it('registers the purge job, the per-request collector and the CLI commands', function () {
+    \Illuminate\Console\Application::forgetBootstrappers();
+    \Elcreator\aCloudflare\Queue\Jobs::forget(\Elcreator\aCloudflare\Purge\Purger::JOB);
+
+    $provider = new aCloudflareServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    $bootstrappers = (new ReflectionProperty(\Illuminate\Console\Application::class, 'bootstrappers'))->getValue();
+    $artisan = new class {
+        public array $resolved = [];
+
+        public function resolveCommands($commands): void
+        {
+            $this->resolved = array_merge($this->resolved, (array) $commands);
+        }
+    };
+
+    foreach ($bootstrappers as $bootstrapper) {
+        $bootstrapper($artisan);
+    }
+
+    $collector = $this->app->make(\Elcreator\aCloudflare\Purge\PurgeCollector::class);
+
+    expect(\Elcreator\aCloudflare\Queue\Jobs::has('purge'))->toBeTrue()
+        ->and($this->app->make(\Elcreator\aCloudflare\Purge\PurgeCollector::class))->toBe($collector)
+        ->and($artisan->resolved)->toBe([
+            \Elcreator\aCloudflare\Console\PurgeCommand::class,
+            \Elcreator\aCloudflare\Console\StatusCommand::class,
+        ]);
+
+    \Illuminate\Console\Application::forgetBootstrappers();
+});

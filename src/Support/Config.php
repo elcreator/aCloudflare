@@ -85,6 +85,31 @@ final class Config
         return max(0, (int) static::get('token.check_ttl', 3600));
     }
 
+    public static function purgeSiteUrl(): string
+    {
+        return trim((string) static::get('purge.site_url', ''));
+    }
+
+    public static function purgeWindow(): int
+    {
+        return max(0, (int) static::get('purge.window', 3));
+    }
+
+    public static function purgeBatchSize(): int
+    {
+        return max(1, (int) static::get('purge.batch_size', 30));
+    }
+
+    public static function purgeMaxBatches(): int
+    {
+        return max(1, (int) static::get('purge.max_batches', 10));
+    }
+
+    public static function purgeMaxAttempts(): int
+    {
+        return max(1, (int) static::get('purge.max_attempts', 5));
+    }
+
     public static function zonesFile(): string
     {
         $file = trim((string) static::get('zones.file', ''));

@@ -49,6 +49,21 @@ return [
         'file' => '',
     ],
 
+    'purge' => [
+        // Base for purge URLs built from paths, e.g. 'https://example.com/'. Empty: EVO_SITE_URL, which
+        // in a console process (artisan, workers) is http://localhost/ or the first host over http.
+        'site_url' => '',
+        // Seconds: a zone purged less than this long ago gets its next URLs queued and sent in one
+        // merged call (by the next purge after the window, or the queue). 0 sends every flush at once.
+        'window' => 3,
+        // URLs per purge call until Cloudflare names its own limit in an error (then that is kept).
+        'batch_size' => 30,
+        // More batches than this for one zone in one go: Purge Everything instead.
+        'max_batches' => 10,
+        // Attempts (first send included) before a purge that keeps failing transiently gives up.
+        'max_attempts' => 5,
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

@@ -3,6 +3,12 @@
 namespace Elcreator\aCloudflare;
 
 use Elcreator\aCloudflare\Console\JobHandler;
+use Elcreator\aCloudflare\Console\PurgeCommand;
+use Elcreator\aCloudflare\Console\StatusCommand;
+use Elcreator\aCloudflare\Purge\PurgeCollector;
+use Elcreator\aCloudflare\Purge\Purger;
+use Elcreator\aCloudflare\Purge\PurgeJob;
+use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Queue\STaskQueue;
 use Elcreator\aCloudflare\Support\Config;
 use EvolutionCMS\ServiceProvider;
@@ -24,6 +30,10 @@ class aCloudflareServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(dirname(__DIR__) . '/config/aCloudflare.php', 'cms.settings.aCloudflare');
 
         $this->registerTaskType();
+
+        // In register(): the task worker resolves jobs before any boot method has run.
+        Jobs::register(Purger::JOB, PurgeJob::class);
+        $this->app->singleton(PurgeCollector::class);
     }
 
     public function boot(): void
@@ -42,6 +52,8 @@ class aCloudflareServiceProvider extends ServiceProvider
             // Touches the DB: console and manager only, never a cost on the front end.
             STaskQueue::ensureRegistered();
         }
+
+        $this->commands([PurgeCommand::class, StatusCommand::class]);
 
         $this->registerManagerModule();
     }
