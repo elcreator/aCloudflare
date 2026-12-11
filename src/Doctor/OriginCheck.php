@@ -3,6 +3,8 @@
 namespace Elcreator\aCloudflare\Doctor;
 
 use Closure;
+use Elcreator\aCloudflare\Images\Quota;
+use Elcreator\aCloudflare\Origin\CertificateCheck;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Security\Turnstile;
 use Elcreator\aCloudflare\Support\Config;
@@ -26,7 +28,8 @@ use Illuminate\Support\Facades\DB;
  * with a plain Guzzle client (never `Api\Client`: the Cloudflare token must not go to the site),
  * looks up the www name, and stores the outcome in acf_state `network_check`.
  *
- * Every item is `{key, status: ok|warn|bad|info|unknown, text}`; texts use literal lang keys.
+ * Every item is `{key, status: ok|warn|bad|info|unknown, text, snippet?}`; texts use literal lang
+ * keys. `network()` also checks the origin certificate and the cfImage quota.
  */
 class OriginCheck
 {
@@ -139,10 +142,16 @@ class OriginCheck
             $items[] = self::item('fetch', 'unknown', 'origin_net_local', ['url' => $url]);
         } else {
             $items = [...$items, ...$this->fetchHome($url), $this->httpRedirect($host), $this->www($host)];
+
+            try {
+                $items = [...$items, ...(new CertificateCheck())->check($host)];
+            } catch (\Throwable) {
+            }
         }
 
         // Said plainly rather than guessed: a fetch from the origin itself proves nothing about its firewall.
-        $items[] = self::item('not_checked', 'info', 'origin_net_not_checked');
+        $items[] = self::item('not_checked', 'info', 'origin_net_not_checked', [], 'firewall');
+        $items = [...$items, ...self::images()];
 
         $result = ['checked_at' => date(DATE_ATOM), 'url' => $url, 'items' => $items];
 
@@ -152,6 +161,47 @@ class OriginCheck
         }
 
         return $result;
+    }
+
+    /**
+     * Whether cfImage transforms (mode, and per zone the stored `image_resizing` value) and the
+     * estimated monthly transformations against the Free quota. Scans the image folders: run on
+     * request (network check, CLI), never while a page renders.
+     *
+     * @return list<array{key: string, status: string, text: string}>
+     */
+    public static function images(): array
+    {
+        $mode = Config::imagesTransformations();
+        $items = [];
+
+        if ($mode !== 'auto') {
+            $items[] = self::item('images', 'info', $mode === 'on' ? 'images_mode_on' : 'images_mode_off');
+        } else {
+            $state = ZoneDoctor::state();
+
+            foreach (ZoneMap::make()->zoneIds() as $zone) {
+                $value = $state[$zone][ZoneDoctor::IMAGES_SETTING] ?? null;
+                $items[] = match (true) {
+                    in_array($value, ['on', 'open'], true) => self::item('images:' . $zone, 'ok', 'images_zone_on', ['zone' => $zone]),
+                    !isset($state[$zone]) => self::item('images:' . $zone, 'unknown', 'images_zone_unknown', ['zone' => $zone]),
+                    // A checked zone whose settings list had no such id (the id is unverified): no advice to enable.
+                    $value === null => self::item('images:' . $zone, 'unknown', 'images_zone_unreported', ['zone' => $zone]),
+                    default => self::item('images:' . $zone, 'info', 'images_zone_off', ['zone' => $zone, 'value' => $value]),
+                };
+            }
+        }
+
+        $quota = Quota::estimate();
+        $items[] = self::item('images_quota', $quota['images'] === 0 ? 'info' : $quota['status'], 'images_quota', [
+            'images' => $quota['images'] . ($quota['capped'] ? '+' : ''),
+            'widths' => $quota['widths'],
+            'estimate' => $quota['estimate'],
+            'quota' => $quota['quota'],
+            'percent' => $quota['percent'],
+        ]);
+
+        return $items;
     }
 
     /** @return array{checked_at: string, url: string, items: list<array<string, string>>}|null */
@@ -199,9 +249,9 @@ class OriginCheck
 
         return match (true) {
             $site['enabled'] && $site['applied'] => self::item('realip', 'ok', 'origin_realip_on', ['ip' => $site['ip']]),
-            !$site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'warn', 'origin_realip_suggest', ['peer' => $site['peer']]),
+            !$site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'warn', 'origin_realip_suggest', ['peer' => $site['peer']], 'nginx'),
             // On, from Cloudflare, yet not applied: the early hook did not run for this request (worker mode, opcache of an old toggle).
-            $site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'bad', 'origin_realip_not_applied', ['peer' => $site['peer']]),
+            $site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'bad', 'origin_realip_not_applied', ['peer' => $site['peer']], 'nginx'),
             self::visible($site) => self::item('realip', 'ok', 'origin_realip_upstream', ['ip' => $site['ip']]),
             $site['enabled'] => self::item('realip', 'info', 'origin_realip_not_proxied'),
             default => self::item('realip', 'info', 'origin_realip_off'),
@@ -451,9 +501,15 @@ class OriginCheck
         return $this->console ?? UrlBuilder::inConsole();
     }
 
-    /** @return array{key: string, status: string, text: string} */
-    private static function item(string $key, string $status, string $text, array $replace = []): array
+    /**
+     * `snippet`: the `cloudflare:server` kind (Origin\Snippets) that addresses the finding.
+     *
+     * @return array{key: string, status: string, text: string, snippet?: string}
+     */
+    private static function item(string $key, string $status, string $text, array $replace = [], ?string $snippet = null): array
     {
-        return ['key' => $key, 'status' => $status, 'text' => Lang::get($text, $replace)];
+        $item = ['key' => $key, 'status' => $status, 'text' => Lang::get($text, $replace)];
+
+        return $snippet !== null ? $item + ['snippet' => $snippet] : $item;
     }
 }

@@ -301,4 +301,64 @@ final class Config
 
         return $file !== '' ? $file : Paths::core() . 'custom/config/aCloudflare/zones.php';
     }
+
+    /** auto | on | off */
+    public static function imagesTransformations(): string
+    {
+        $mode = strtolower(trim((string) static::get('images.transformations', 'auto')));
+
+        return in_array($mode, ['auto', 'on', 'off'], true) ? $mode : 'auto';
+    }
+
+    /** original | webp */
+    public static function imagesFallback(): string
+    {
+        return strtolower(trim((string) static::get('images.fallback', 'original'))) === 'webp' ? 'webp' : 'original';
+    }
+
+    /** @return list<int> ascending, unique, 16..8192 */
+    public static function imagesWidths(): array
+    {
+        $widths = static::get('images.widths', [320, 640, 960, 1280, 1920]);
+        $widths = array_map('intval', self::stringList(is_array($widths) || is_string($widths) ? $widths : []));
+        $widths = array_values(array_unique(array_filter($widths, static fn (int $w) => $w >= 16 && $w <= 8192)));
+        sort($widths);
+
+        return $widths;
+    }
+
+    public static function imagesQuality(): int
+    {
+        return max(1, min(100, (int) static::get('images.quality', 85)));
+    }
+
+    public static function imagesSizes(): string
+    {
+        return trim((string) static::get('images.sizes', '100vw'));
+    }
+
+    /** @return list<string> */
+    public static function imagesDirs(): array
+    {
+        $dirs = static::get('images.dirs', ['assets/images', 'assets/galleries']);
+
+        return self::stringList(is_array($dirs) || is_string($dirs) ? $dirs : []);
+    }
+
+    public static function imagesFreeQuota(): int
+    {
+        return max(1, (int) static::get('images.free_quota', 5000));
+    }
+
+    public static function originCertificateFile(): string
+    {
+        return trim((string) static::get('origin.certificate_file', ''));
+    }
+
+    public static function originTlsAddress(): string
+    {
+        $address = trim((string) static::get('origin.tls_address', ''));
+
+        return $address !== '' ? $address : '127.0.0.1:443';
+    }
 }

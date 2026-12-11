@@ -148,6 +148,33 @@ return [
         ],
     ],
 
+    'images' => [
+        // cfImage (snippet [[cfImage]], @cfImage, {cfImage}, Images\CfImage): /cdn-cgi/image URLs.
+        // auto: only for a host whose zone the settings doctor saw with Image Transformations on.
+        // on: always (the zone must have Transformations enabled). off: always the fallback.
+        'transformations' => 'auto',
+        // Without Transformations: original (the file as it is) | webp (a local WebP thumbnail
+        // made once through the core's phpThumb, in assets/cache/images).
+        'fallback' => 'original',
+        // Widths offered in srcset (never above the file's own width). [] = no srcset.
+        'widths' => [320, 640, 960, 1280, 1920],
+        'quality' => 85,
+        // sizes attribute when a srcset is printed and the call names none.
+        'sizes' => '100vw',
+        // Folders (relative to the site root) counted for the quota estimate in the doctor.
+        'dirs' => ['assets/images', 'assets/galleries'],
+        // Unique transformations per month included in the Free plan (check Cloudflare's docs).
+        'free_quota' => 5000,
+    ],
+
+    'origin' => [
+        // PEM file of the certificate the web server presents (readable by PHP). Empty: the doctor
+        // asks the local web server (TLS handshake to 127.0.0.1:443 with the site's name).
+        'certificate_file' => '',
+        // Address the doctor connects to for that handshake.
+        'tls_address' => '127.0.0.1:443',
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

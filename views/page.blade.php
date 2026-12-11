@@ -34,6 +34,7 @@
         .acf th, .acf td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef0f2; vertical-align: top; }
         .acf th { color: #52606d; font-weight: 600; }
         .acf pre { white-space: pre-wrap; word-break: break-all; background: #f5f6f8; padding: 8px; border-radius: 4px; margin: 0 0 10px; }
+        .acf .acf-snippet pre { max-height: 360px; overflow: auto; margin-top: 6px; }
         .acf code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
         .acf textarea, .acf input[type=text], .acf input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #c3c9d0; border-radius: 4px; }
         .acf select, .acf input[type=number] { font: inherit; padding: 5px 6px; border: 1px solid #c3c9d0; border-radius: 4px; }
@@ -406,6 +407,12 @@
                             {{ $item['text'] }}
                             @if ($item['key'] === 'realip' && $item['status'] === 'warn' && $manage)
                                 <button type="button" class="acf-btn" data-acf-post="realip" data-acf-data="{{ json_encode(['enabled' => '1']) }}">{{ $t('doctor_realip_enable') }}</button>
+                            @endif
+                            @if (isset($item['snippet'], $doctor['snippets'][$item['snippet']]))
+                                <details class="acf-snippet" data-acf-snippet="{{ $item['snippet'] }}">
+                                    <summary>{{ $t('doctor_snippet', ['command' => 'php artisan cloudflare:server --' . $item['snippet']]) }}</summary>
+                                    <pre>{{ $doctor['snippets'][$item['snippet']] }}</pre>
+                                </details>
                             @endif
                         </td>
                     </tr>

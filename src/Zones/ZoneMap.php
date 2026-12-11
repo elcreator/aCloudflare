@@ -3,6 +3,7 @@
 namespace Elcreator\aCloudflare\Zones;
 
 use Elcreator\aCloudflare\Support\Config;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use RuntimeException;
@@ -34,6 +35,21 @@ final class ZoneMap
     public function __construct(private ?string $file = null, private ?array $sites = null)
     {
         $this->file ??= Config::zonesFile();
+    }
+
+    /** The container's instance when bound (tests, a site override), else the default map. */
+    public static function make(): self
+    {
+        try {
+            $container = Container::getInstance();
+
+            if ($container->bound(self::class)) {
+                return $container->make(self::class);
+            }
+        } catch (\Throwable) {
+        }
+
+        return new self();
     }
 
     public function file(): string

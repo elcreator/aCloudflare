@@ -9,10 +9,13 @@ use Elcreator\aCloudflare\Console\IpsCommand;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Console\PurgeCommand;
 use Elcreator\aCloudflare\Console\RulesCommand;
+use Elcreator\aCloudflare\Console\ServerCommand;
 use Elcreator\aCloudflare\Console\StatusCommand;
 use Elcreator\aCloudflare\Edge\EdgeService;
 use Elcreator\aCloudflare\Edge\IpActionJob;
 use Elcreator\aCloudflare\Edge\ThreatListener;
+use Elcreator\aCloudflare\Images\CfImage;
+use Elcreator\aCloudflare\Images\ImageHooks;
 use Elcreator\aCloudflare\Integrations\Integrations;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Mcp\Registration;
@@ -83,7 +86,7 @@ class aCloudflareServiceProvider extends ServiceProvider
             STaskQueue::ensureRegistered();
         }
 
-        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class, RulesCommand::class, DoctorCommand::class]);
+        $this->commands([PurgeCommand::class, StatusCommand::class, IpsCommand::class, ExpireCommand::class, RulesCommand::class, DoctorCommand::class, ServerCommand::class]);
         $this->scheduleCommands();
 
         $this->registerListeners();
@@ -221,6 +224,13 @@ class aCloudflareServiceProvider extends ServiceProvider
         Integrations::register($events);
         (new ThreatListener())->register($events);
         (new Widget())->register($events);
+
+        // Images: no IO until a template renders one.
+        ImageHooks::register($this->app);
+
+        if (method_exists($this->app, 'addSnippet')) {
+            $this->addSnippet(CfImage::SNIPPET, CfImage::class . '::snippet');
+        }
 
         if (Config::turnstileEnabled()) {
             TurnstileHooks::register($this->app, $events);

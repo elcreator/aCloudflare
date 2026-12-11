@@ -65,12 +65,12 @@ class DoctorCommand extends Command
         $this->line('Origin');
         $items = $origin->local();
 
-        if ($this->option('network')) {
-            $items = [...$items, ...$origin->network()['items']];
-        }
+        // network() includes the image checks; without it they are added here (a folder scan, fine in a CLI run).
+        $items = $this->option('network') ? [...$items, ...$origin->network()['items']] : [...$items, ...OriginCheck::images()];
 
         foreach ($items as $item) {
-            $this->line('  ' . (self::MARK[$item['status']] ?? '') . ' ' . $item['text']);
+            $this->line('  ' . (self::MARK[$item['status']] ?? '') . ' ' . $item['text']
+                . (isset($item['snippet']) ? ' (php artisan ' . ServerCommand::NAME . ' --' . $item['snippet'] . ')' : ''));
         }
 
         if ($this->option('scan')) {

@@ -52,6 +52,10 @@ src/Security/                Turnstile (widget + siteverify, plain Guzzle, handl
                              FormListerRule, LatteExtension (file-guarded on Latte\Extension), WafTemplates (manager
                              protection + login rate limit), Panic (Under Attack with automatic revert), Toggles (switches)
 src/Support/                 also TurnstileKeys (site key + secret, like the token), SecretFile (shared safe atomic write)
+src/Images/                  CfImage (URL/srcset/tag + every template entry point), ImageHooks (Blade, Latte), LatteExtension
+                             (file-guarded on Latte\Extension), Quota (images x widths estimate)
+src/Origin/                  Snippets (nginx, Apache, firewall + refresh script + timer, AOP: text only), CertificateCheck
+src/Console/ServerCommand    cloudflare:server --nginx|--apache|--firewall[=nftables|ufw|iptables]|--aop (prints only)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -310,6 +314,25 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
 - **eMCP `cloudflare.under_attack`**: `DestructiveSite` (eMCP's destructive gate on top of the write gate); listed by
   `ToolProvider` only when `interface_exists('EvolutionCMS\eMCP\Contracts\DestructiveSite')`. `enabled: false` = end
   now; an unparseable `enabled` is refused. `cloudflare.status` carries `under_attack`.
+- **cfImage** (`Images\CfImage`): every entry point calls `render()` (never throws). Rendering makes no API call
+  and no DB write; the decision is memoised per request (`CfImage::make()` shares one instance; `reset()` for workers
+  and tests). `images.transformations` on/off, or `auto` = the zone of the request host (`ZoneMap::make()`) has
+  `image_resizing` on/open in the stored `settings_doctor` report (`ZoneDoctor` records it from the settings list it
+  already reads; setting id UNVERIFIED). Unknown/local host = fallback: the source unchanged, or (`images.fallback =
+  webp`) `app('HelperProcessor')->phpThumb($path, 'f=webp,...', false)` (no Accept-dependent variant: HTML is
+  edge-cached). Only local jpg/jpeg/png/webp/avif without query are transformed; SVG/GIF/data:/foreign hosts/`..`
+  pass through. No upscaling: width/height = min(requested, intrinsic); srcset widths <= intrinsic and <= 2x the
+  requested width. Intrinsic sizes: cache store keyed by path+mtime+size, plus a static memo. Snippet `cfImage`,
+  `@cfImage(src, opts)`, Latte tag `{cfImage ...}` (UNVERIFIED without aLatteX), `CfImage::prepare` for DocLister,
+  `CfImage::gallery` for sGallery. Registered whenever the package is on (not tied to Turnstile).
+- **Origin kit**: `Origin\Snippets` is pure text from `EdgeRanges::data()`; nothing is written or applied. The refresh
+  script (root) downloads `www.cloudflare.com/ips-v4|v6` itself, validates each line, refuses short lists before
+  touching rules, and only handles 80/443. Doctor items may carry `snippet` (nginx | apache | firewall | aop);
+  `Dashboard::doctor()['snippets']` renders those for the page (`<details>`), the CLI prints the command.
+  `Origin\CertificateCheck` runs inside `network()` (a click), never `local()`: source seam
+  `aCloudflare.origin.certificate` (`fn(host): PEM|parsed array|null`; tests/helpers binds a null source), default
+  `origin.certificate_file` or a TLS handshake to `origin.tls_address` with SNI. SSL mode from the stored doctor report.
+  `network()` also adds `OriginCheck::images()` (keys `images:<zone>`, `images_quota`; folder scan, so never on render).
 - **Blade**: never mix `@php(...)` with `@php ... @endphp` blocks in one view (the inline form then swallows the file).
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
