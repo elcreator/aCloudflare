@@ -1,0 +1,42 @@
+{
+  "name": "elcreator/acloudflare",
+  "description": "aCloudflare — connect an Evolution CMS site to Cloudflare on the Free plan: HTML edge cache with purge on content change (\"APO for Evo\"), real visitor IPs, cache rules, a settings doctor and security tools.",
+  "type": "evolutioncms-plugin",
+  "keywords": ["evo", "evocms", "evolution", "evolution-cms", "cloudflare", "cdn", "cache", "purge", "edge"],
+  "license": "GPL-3.0-or-later",
+  "require": {
+    "php": "^8.3",
+    "evolution-cms/evolution": "^3.5.2"
+  },
+  "require-dev": {
+    "pestphp/pest": "^4.0"
+  },
+  "suggest": {
+    "seiger/smultisite": "Multisite: one Cloudflare zone per site, purge URLs built per domain",
+    "seiger/stask": "Alternative queue manager: retries and long jobs run as an sTask worker when it is installed",
+    "evolution-cms/emcp": "Optional MCP tools: lets AI agents read and operate aCloudflare (needs EVO 3.5.2+)"
+  },
+  "autoload": {
+    "psr-4": {
+      "Elcreator\\aCloudflare\\": "src/"
+    },
+    "files": [
+      "src/early.php"
+    ]
+  },
+  "scripts": {
+    "test": "pest --no-coverage"
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "Elcreator\\aCloudflare\\aCloudflareServiceProvider"
+      ]
+    }
+  },
+  "config": {
+    "allow-plugins": {
+      "pestphp/pest-plugin": true
+    }
+  }
+}
