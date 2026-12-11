@@ -81,6 +81,17 @@ return [
         'server_ips' => [],
         // Refuse addresses whose reverse DNS is a verified search engine crawler (forward-confirmed).
         'verify_bots' => true,
+        // "I'm Under Attack" from the manager / eMCP: default and longest duration in hours before
+        // the automatic revert (run by cloudflare:expire, every five minutes).
+        'panic_hours' => 6,
+        'panic_max_hours' => 72,
+        // Rate limiting rule for manager login POSTs (applied from the Security tab): requests per
+        // period (seconds) per visitor, then blocked for timeout seconds.
+        'login_rate' => [
+            'requests' => 5,
+            'period' => 10,
+            'timeout' => 10,
+        ],
     ],
 
     'rules' => [

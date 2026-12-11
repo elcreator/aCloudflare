@@ -200,6 +200,37 @@ final class Config
         return (bool) static::get('security.verify_bots', true);
     }
 
+    /** Hours "I'm Under Attack" stays on when the caller names none (1-72). */
+    public static function panicHours(): int
+    {
+        return max(1, min(self::panicMaxHours(), (int) static::get('security.panic_hours', 6)));
+    }
+
+    /** The longest panic a caller may ask for before the automatic revert. */
+    public static function panicMaxHours(): int
+    {
+        return max(1, min(720, (int) static::get('security.panic_max_hours', 72)));
+    }
+
+    /**
+     * The login rate limiting rule. Free allows one rule with a 10 s period and a 10 s
+     * mitigation timeout (as documented at implementation time): other values are refused by
+     * Cloudflare, whose error is shown.
+     *
+     * @return array{requests: int, period: int, timeout: int}
+     */
+    public static function loginRate(): array
+    {
+        $rate = static::get('security.login_rate', []);
+        $rate = is_array($rate) ? $rate : [];
+
+        return [
+            'requests' => max(1, (int) ($rate['requests'] ?? 5)),
+            'period' => max(1, (int) ($rate['period'] ?? 10)),
+            'timeout' => max(1, (int) ($rate['timeout'] ?? 10)),
+        ];
+    }
+
     /** Seconds the edge keeps a cached HTML page (purges remove it sooner). */
     public static function rulesEdgeTtl(): int
     {

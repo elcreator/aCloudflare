@@ -36,6 +36,7 @@
         .acf pre { white-space: pre-wrap; word-break: break-all; background: #f5f6f8; padding: 8px; border-radius: 4px; margin: 0 0 10px; }
         .acf code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
         .acf textarea, .acf input[type=text], .acf input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #c3c9d0; border-radius: 4px; }
+        .acf select, .acf input[type=number] { font: inherit; padding: 5px 6px; border: 1px solid #c3c9d0; border-radius: 4px; }
         .acf textarea { min-height: 80px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
         .acf .acf-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
         .acf button.acf-btn { font: inherit; padding: 6px 12px; border-radius: 4px; border: 1px solid #c3c9d0; background: #fff; cursor: pointer; }
@@ -505,6 +506,203 @@
                 @endif
             </div>
         @endif
+
+        @php
+            $sec = $d['security'];
+            $waf = $sec['waf'];
+            $panicZones = $sec['panic']['zones'];
+            $levelsByZone = [];
+            foreach ($sec['toggles'] as $tz) { $levelsByZone[$tz['zone']] = $tz['security_level']; }
+        @endphp
+        <div class="acf-card acf-wide" data-acf-panic>
+            <h2>{{ $t('panic_title') }}</h2>
+            <p>{{ $t('panic_intro') }}</p>
+            @foreach ($panicZones as $p)
+                <p class="acf-notice acf-error" data-acf-panic-zone="{{ $p['zone'] }}">
+                    {{ $t('panic_active', ['zone' => $p['zone'], 'level' => $t('panic_level_' . $p['level']), 'until' => $p['until'], 'previous' => $p['previous']]) }}
+                    @if ($p['error'])<br>{{ $p['error'] }}@endif
+                </p>
+            @endforeach
+            @if ($levelsByZone !== [])
+                <p class="acf-muted">@foreach ($levelsByZone as $zid => $lvl){{ $t('panic_current', ['zone' => $zid, 'level' => $lvl ?? '-']) }} @endforeach</p>
+            @endif
+            @if ($manage && $d['zones']['entries'] !== [])
+                <form data-acf-form="security/panic" data-acf-confirm="{{ $t('panic_confirm') }}">
+                    <div class="acf-row">
+                        <select name="level" aria-label="{{ $t('panic_level') }}">
+                            @foreach ($sec['panic']['levels'] as $lvl)
+                                <option value="{{ $lvl }}">{{ $t('panic_level_' . $lvl) }}</option>
+                            @endforeach
+                        </select>
+                        <label>{{ $t('panic_hours') }} <input type="number" name="hours" min="1" max="{{ $sec['panic']['max_hours'] }}" value="{{ $sec['panic']['hours'] }}" style="width:5em"></label>
+                        <button type="submit" class="acf-btn acf-danger">{{ $t('panic_engage') }}</button>
+                        @if ($panicZones !== [])
+                            <button type="button" class="acf-btn" data-acf-post="security/calm">{{ $t('panic_release') }}</button>
+                        @endif
+                    </div>
+                </form>
+            @endif
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-suggestions>
+            <h2>{{ $t('security_suggestions') }}</h2>
+            <p class="acf-muted">{{ $t('security_auto_' . $sec['auto_respond']) }}</p>
+            @if ($sec['suggestions'] === [])
+                <p class="acf-muted">{{ $t('security_suggestions_none') }}</p>
+            @else
+                <table>
+                    <thead><tr><th>{{ $t('security_ip') }}</th><th>{{ $t('security_mode') }}</th><th>{{ $t('security_reason') }}</th><th>{{ $t('security_seen') }}</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach ($sec['suggestions'] as $s)
+                        <tr data-acf-suggestion="{{ $s['ip'] }}">
+                            <td><code>{{ $s['ip'] }}</code></td>
+                            <td>{{ $t('security_mode_' . ($s['mode'] === 'block' ? 'block' : 'challenge')) }}</td>
+                            <td>{{ $s['note'] }} @if (is_array($s['kinds']) && $s['kinds'] !== [])<span class="acf-muted">({{ implode(', ', array_map('strval', $s['kinds'])) }})</span>@endif</td>
+                            <td>{{ $s['at'] }} <span class="acf-muted">&times;{{ $s['count'] }}</span></td>
+                            <td>
+                                @if ($manage)
+                                    <button type="button" class="acf-btn acf-primary" data-acf-post="security/suggestion/accept" data-acf-data="{{ json_encode(['ip' => $s['ip']]) }}">{{ $t('security_accept') }}</button>
+                                    <button type="button" class="acf-btn" data-acf-post="security/suggestion/dismiss" data-acf-data="{{ json_encode(['ip' => $s['ip']]) }}">{{ $t('page_dismiss') }}</button>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endif
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-ip-actions>
+            <h2>{{ $t('security_ip_actions') }}</h2>
+            @if ($sec['ip_actions'] === [])
+                <p class="acf-muted">{{ $t('security_ip_actions_none') }}</p>
+            @else
+                <table>
+                    <thead><tr><th>{{ $t('security_ip') }}</th><th>{{ $t('security_mode') }}</th><th>{{ $t('security_source') }}</th><th>{{ $t('security_expires') }}</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach ($sec['ip_actions'] as $a)
+                        <tr data-acf-ip-action="{{ $a['ip'] }}">
+                            <td><code>{{ $a['ip'] }}</code>@if ($a['note'] !== '')<div class="acf-muted">{{ $a['note'] }}</div>@endif</td>
+                            <td>{{ $t('security_mode_' . ($a['mode'] === 'block' ? 'block' : 'challenge')) }}</td>
+                            <td>{{ $a['source'] }} <span class="acf-muted">{{ $a['created_at'] }}</span></td>
+                            <td>{{ $a['expires_at'] ?? $t('security_permanent') }}</td>
+                            <td>
+                                @if ($manage)
+                                    <button type="button" class="acf-btn" data-acf-post="security/ip/lift" data-acf-data="{{ json_encode(['ip' => $a['ip']]) }}">{{ $t('security_lift') }}</button>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endif
+            @if ($manage)
+                <form data-acf-form="security/ip/place" autocomplete="off">
+                    <div class="acf-row">
+                        <input type="text" name="ip" placeholder="{{ $t('security_ip') }}" aria-label="{{ $t('security_ip') }}" style="max-width:16em">
+                        <select name="mode" aria-label="{{ $t('security_mode') }}">
+                            <option value="challenge">{{ $t('security_mode_challenge') }}</option>
+                            <option value="block">{{ $t('security_mode_block') }}</option>
+                        </select>
+                        <select name="ttl" aria-label="{{ $t('security_expires') }}">
+                            <option value="3600">{{ $t('security_ttl_hour') }}</option>
+                            <option value="86400" selected>{{ $t('security_ttl_day') }}</option>
+                            <option value="604800">{{ $t('security_ttl_week') }}</option>
+                            <option value="">{{ $t('security_permanent') }}</option>
+                        </select>
+                        <input type="text" name="note" placeholder="{{ $t('security_note') }}" aria-label="{{ $t('security_note') }}" style="max-width:20em">
+                        <button type="submit" class="acf-btn acf-primary">{{ $t('security_place') }}</button>
+                    </div>
+                </form>
+            @endif
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-waf>
+            <h2>{{ $t('waf_title') }}</h2>
+            <p>{{ $t('waf_intro') }}</p>
+            @if ($waf['covers_visitor'] === false)
+                <p class="acf-notice acf-error" data-acf-lockout>{{ $t('waf_allowlist_self') }}</p>
+            @endif
+            <form data-acf-form="security/waf">
+                <label><input type="checkbox" name="allowlist" value="1" @checked($waf['settings']['allowlist']['enabled']) @disabled(!$manage)> {{ $t('waf_allowlist') }}</label>
+                <div class="acf-muted">{{ $t('waf_allowlist_hint') }}</div>
+                <div class="acf-grid">
+                    <label>{{ $t('waf_ips') }}<textarea name="ips" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['ips']) }}</textarea></label>
+                    <label>{{ $t('waf_countries') }}<textarea name="countries" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['countries']) }}</textarea></label>
+                </div>
+                <label><input type="checkbox" name="probes" value="1" @checked($waf['settings']['probes']['enabled']) @disabled(!$manage)> {{ $t('waf_probes', ['paths' => implode(', ', $waf['probes'])]) }}</label><br>
+                <label><input type="checkbox" name="login_rate" value="1" @checked($waf['settings']['login_rate']['enabled']) @disabled(!$manage)> {{ $t('waf_login_rate', $waf['login_rate']) }}</label>
+                <div class="acf-muted">{{ $t('waf_login_rate_hint') }}</div>
+                @if ($manage)
+                    <div class="acf-row"><button type="submit" class="acf-btn">{{ $t('page_save') }}</button></div>
+                @endif
+            </form>
+            @if ($manage && $waf['zones'] !== [])
+                <div class="acf-row">
+                    <button type="button" class="acf-btn acf-primary" data-acf-post="security/waf/apply">{{ $t('waf_apply') }}</button>
+                    <button type="button" class="acf-btn acf-danger" data-acf-post="security/waf/remove" data-acf-data="{{ json_encode(['confirm' => '1']) }}" data-acf-confirm="{{ $t('waf_remove_confirm') }}">{{ $t('waf_remove') }}</button>
+                </div>
+            @endif
+            @foreach ($waf['zones'] as $wz)
+                <div data-acf-waf-zone="{{ $wz['zone'] }}">
+                    <h2>{{ $t('rules_zone', ['zone' => $wz['zone']]) }}</h2>
+                    <p>
+                        @if ($wz['applied_at'])
+                            <span class="acf-badge acf-{{ $wz['current'] ? 'yes' : 'unknown' }}">{{ $wz['current'] ? $t('rules_state_current') : $t('rules_state_outdated') }}</span>
+                            <span class="acf-muted">{{ $t('rules_applied_at', ['at' => $wz['applied_at']]) }}</span>
+                        @else
+                            <span class="acf-badge">{{ $t('waf_never') }}</span>
+                        @endif
+                    </p>
+                    @if ($wz['error'])
+                        <p class="acf-notice acf-error">{{ $wz['error'] }}</p>
+                    @endif
+                    @if ($wz['foreign_ratelimit'] > 0)
+                        <p class="acf-notice">{{ $t('waf_foreign_ratelimit', ['count' => $wz['foreign_ratelimit']]) }}</p>
+                    @endif
+                    @if ($wz['skip_paths'] !== [])
+                        <p class="acf-muted">{{ $t('waf_skip_paths') }} @foreach ($wz['skip_paths'] as $sp)<code>{{ $sp }}</code> @endforeach</p>
+                    @endif
+                    <details><summary>{{ $t('rules_sent') }}</summary>
+                        <pre><code>{{ json_encode($wz['phases'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</code></pre>
+                    </details>
+                </div>
+            @endforeach
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-toggles>
+            <h2>{{ $t('toggles_title') }}</h2>
+            @if ($manage && $d['zones']['entries'] !== [])
+                <div class="acf-row"><button type="button" class="acf-btn" data-acf-post="security/toggles/read">{{ $t('toggles_read') }}</button></div>
+            @endif
+            @if ($sec['toggles'] === [])
+                <p class="acf-muted">{{ $t('toggles_never') }}</p>
+            @endif
+            @foreach ($sec['toggles'] as $tz)
+                <h2>{{ $t('rules_zone', ['zone' => $tz['zone']]) }}</h2>
+                <p class="acf-muted">{{ $t('doctor_checked_at', ['at' => $tz['checked_at'] ?? '-']) }}</p>
+                @if ($tz['error'])
+                    <p class="acf-notice acf-error">{{ $tz['error'] }}</p>
+                @endif
+                <table>
+                    <tbody>
+                    @foreach ($tz['items'] as $item)
+                        <tr data-acf-toggle="{{ $item['key'] }}">
+                            <td><strong>{{ $item['title'] }}</strong><div class="acf-muted">{{ $item['why'] }}</div><div class="acf-notice">{{ $item['warn'] }}</div></td>
+                            <td><span class="acf-badge acf-{{ $state($item['on']) }}">{{ $item['on'] === true ? $t('toggle_on') : ($item['on'] === false ? $t('toggle_off') : $t('toggle_unknown')) }}</span></td>
+                            <td>
+                                @if ($item['read_only'])
+                                    <span class="acf-muted">{{ $t('toggle_read_only') }}</span>
+                                @elseif ($manage && $item['on'] !== null)
+                                    <button type="button" class="acf-btn" data-acf-post="security/toggle" data-acf-data="{{ json_encode(['zone' => $tz['zone'], 'key' => $item['key'], 'enabled' => $item['on'] ? '0' : '1']) }}" @if (!$item['on']) data-acf-confirm="{{ $item['warn'] }}" @endif>{{ $item['on'] ? $t('toggle_turn_off') : $t('toggle_turn_on') }}</button>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            @endforeach
+        </div>
     </div>
 </section>
 
@@ -701,6 +899,11 @@
             body: form
         }).then(function (r) { return r.json(); }).then(function (json) {
             if (!json.ok) {
+                // An allowlist that would shut out the person saving it: ask, then save again with the confirmation.
+                if (json.errors && json.errors.confirm_lockout && data && !data.confirm_lockout) {
+                    if (window.confirm(json.errors.confirm_lockout)) { data.confirm_lockout = '1'; post(path, data, done); }
+                    return;
+                }
                 var errors = json.errors ? Object.keys(json.errors).map(function (k) { return json.errors[k]; }).join(' ') : '';
                 show(errors || json.message || i18n.failed, 'error');
                 return;
@@ -710,6 +913,7 @@
             if (json.queued) { message = i18n.queued; }
             if (json.fix && json.fix.status === 'read_only') { message = i18n.fix_read_only; }
             if (json.fix && (json.fix.status === 'failed' || json.fix.status === 'unavailable')) { message = (json.fix.error || i18n.fix_failed); }
+            if (json.toggle && json.toggle.status !== 'set') { message = json.toggle.error || i18n.failed; }
             try { sessionStorage.setItem(FLASH, message); } catch (e) {}
             if (done) { done(json); } else { location.reload(); }
         }).catch(function () { show(i18n.network, 'error'); });
@@ -740,6 +944,8 @@
     document.querySelectorAll('[data-acf-form]').forEach(function (form) {
         form.addEventListener('submit', function (event) {
             event.preventDefault();
+            var ask = form.getAttribute('data-acf-confirm');
+            if (ask && !window.confirm(ask)) { return; }
             post(form.getAttribute('data-acf-form'), formData(form));
         });
     });
@@ -748,6 +954,8 @@
         button.addEventListener('click', function () {
             var data = {};
             try { data = JSON.parse(button.getAttribute('data-acf-data') || '{}'); } catch (e) {}
+            var ask = button.getAttribute('data-acf-confirm');
+            if (ask && !window.confirm(ask)) { return; }
             post(button.getAttribute('data-acf-post'), data);
         });
     });

@@ -18,7 +18,8 @@ use Illuminate\Container\Container;
  * rules carrying one of {@see CacheRuleBuilder::REFS} are ever changed or deleted: when the
  * zone's entrypoint ruleset exists, every write is a per-rule POST/PATCH/DELETE, so rules a
  * person made are never part of a request. The whole-ruleset PUT is used only when there is no
- * entrypoint yet (nothing to overwrite). New rules go first, so a person's later rules win.
+ * entrypoint yet (nothing to overwrite). New rules go first, so a person's later rules win. The
+ * writes themselves are {@see PhaseRules}.
  *
  * The outcome lands in acf_state `html_cache_rule` (`{zones: {<id>: {active: bool, ...}}}`),
  * which {@see EdgeService::htmlEdgeCached()} reads.
@@ -183,106 +184,21 @@ class RuleSync
      */
     private function applyZone(string $zone, array $desired, ?string $hash): array
     {
-        $base = 'zones/' . $zone . '/rulesets';
-        $changes = [];
-
         try {
-            $ruleset = $this->entrypoint($zone);
-
-            if ($ruleset === null) {
-                if ($desired !== []) {
-                    $ruleset = $this->client()->put($base . '/phases/' . CacheRuleBuilder::PHASE . '/entrypoint', ['rules' => $desired])->result;
-
-                    foreach ($desired as $rule) {
-                        $changes[$rule['ref']] = 'created';
-                    }
-                }
-
-                $this->record($zone, $desired, is_array($ruleset) ? $ruleset : [], $hash);
-
-                return ['zone' => $zone, 'status' => $changes !== [] ? 'changed' : 'unchanged', 'changes' => $changes];
-            }
-
-            $rulesetId = (string) ($ruleset['id'] ?? '');
-            $mine = [];
-
-            foreach (is_array($ruleset['rules'] ?? null) ? $ruleset['rules'] : [] as $rule) {
-                if (CacheRuleBuilder::isOurs($rule)) {
-                    $mine[] = $rule;
-                }
-            }
-
-            $wanted = [];
-
-            foreach ($desired as $rule) {
-                $wanted[$rule['ref']] = $rule;
-            }
-
-            $seen = [];
-            $last = $ruleset;
-
-            foreach ($mine as $rule) {
-                $ref = (string) $rule['ref'];
-                $id = (string) ($rule['id'] ?? '');
-
-                // A rule no longer wanted, or a duplicate of one already kept.
-                if (!isset($wanted[$ref]) || isset($seen[$ref])) {
-                    $last = $this->client()->delete($base . '/' . $rulesetId . '/rules/' . $id)->result;
-                    $changes[$ref] = 'deleted';
-                    continue;
-                }
-
-                $seen[$ref] = true;
-
-                if (CacheRuleBuilder::comparable($rule) !== CacheRuleBuilder::comparable($wanted[$ref])) {
-                    $last = $this->client()->patch($base . '/' . $rulesetId . '/rules/' . $id, $wanted[$ref])->result;
-                    $changes[$ref] = 'updated';
-                }
-            }
-
-            foreach ($wanted as $ref => $rule) {
-                if (!isset($seen[$ref])) {
-                    $last = $this->client()->post($base . '/' . $rulesetId . '/rules', $rule + ['position' => ['before' => '']])->result;
-                    $changes[$ref] = 'created';
-                }
-            }
-
-            $this->record($zone, $desired, is_array($last) ? $last : $ruleset, $hash);
-
-            return ['zone' => $zone, 'status' => $changes !== [] ? 'changed' : 'unchanged', 'changes' => $changes];
+            $sync = (new PhaseRules($this->client()))->sync($zone, CacheRuleBuilder::PHASE, $desired, CacheRuleBuilder::REFS);
         } catch (ApiException $e) {
-            return ['zone' => $zone, 'status' => 'failed', 'changes' => $changes, 'error' => $e->getMessage()];
-        }
-    }
-
-    /** The zone's entrypoint ruleset for the cache phase, or null when there is none yet. */
-    private function entrypoint(string $zone): ?array
-    {
-        try {
-            $result = $this->client()->get('zones/' . $zone . '/rulesets/phases/' . CacheRuleBuilder::PHASE . '/entrypoint', [], false)->result;
-        } catch (ApiException $e) {
-            if ($e->httpStatus === 404) {
-                return null;
-            }
-
-            Client::log($e);
-
-            throw $e;
+            return ['zone' => $zone, 'status' => 'failed', 'changes' => [], 'error' => $e->getMessage()];
         }
 
-        return is_array($result) ? $result : [];
+        $this->record($zone, $desired, $sync['ruleset'], $hash);
+
+        return ['zone' => $zone, 'status' => $sync['changes'] !== [] ? 'changed' : 'unchanged', 'changes' => $sync['changes']];
     }
 
     /** @param list<array<string, mixed>> $desired */
     private function record(string $zone, array $desired, array $ruleset, ?string $hash): void
     {
-        $ruleId = '';
-
-        foreach (is_array($ruleset['rules'] ?? null) ? $ruleset['rules'] : [] as $rule) {
-            if (is_array($rule) && ($rule['ref'] ?? '') === CacheRuleBuilder::REF_HTML) {
-                $ruleId = (string) ($rule['id'] ?? '');
-            }
-        }
+        $ruleId = PhaseRules::idOf($ruleset, CacheRuleBuilder::REF_HTML);
 
         $html = null;
 

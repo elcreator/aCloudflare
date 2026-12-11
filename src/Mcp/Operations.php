@@ -4,6 +4,7 @@ namespace Elcreator\aCloudflare\Mcp;
 
 use Elcreator\aCloudflare\Manager\ActionException;
 use Elcreator\aCloudflare\Manager\Actions;
+use Elcreator\aCloudflare\Security\Panic;
 use Elcreator\aCloudflare\Support\Lang;
 
 /**
@@ -47,7 +48,40 @@ final class Operations
                 'current' => $z['current'],
                 'applied_at' => $z['applied_at'],
             ], $d['rules']['zones'] ?? []),
+            'under_attack' => array_map(static fn (string $zone, array $e) => [
+                'zone' => $zone,
+                'level' => (string) $e['level'],
+                'until' => gmdate(DATE_ATOM, (int) ($e['until'] ?? 0)),
+            ], array_keys(Panic::state()), array_values(Panic::state())),
         ];
+    }
+
+    /**
+     * The panic button. `enabled` true (default): raise the security level (`level`
+     * under_attack|high) for `hours`, reverted automatically; false: put it back now.
+     *
+     * @param array<string, mixed> $args
+     * @return array{zones: list<array<string, mixed>>, failed: int}
+     * @throws ActionException
+     */
+    public static function underAttack(array $args, ?Actions $actions = null): array
+    {
+        $actions ??= new Actions();
+        $zone = $args['zone'] ?? null;
+
+        $enabled = array_key_exists('enabled', $args) ? filter_var($args['enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : true;
+
+        if ($enabled === null) {
+            $actions->authorize(Actions::MANAGE);
+
+            throw ActionException::invalid(['enabled' => Lang::get('analytics_rum_invalid')]);
+        }
+
+        if ($enabled === false) {
+            return $actions->calm($zone, 'mcp');
+        }
+
+        return $actions->underAttack($args['level'] ?? null, $args['hours'] ?? null, $zone, 'mcp');
     }
 
     /**
