@@ -25,6 +25,30 @@ return [
         'stale_after' => 900,
     ],
 
+    'api' => [
+        // Cloudflare API v4 root.
+        'base_url' => 'https://api.cloudflare.com/client/v4',
+        // Seconds; the site never waits on Cloudflare, so keep these short.
+        'connect_timeout' => 5,
+        'timeout' => 20,
+        // Answer every call from Api\FakeCloudflare instead of the network (demo and CI).
+        'fake_api' => false,
+    ],
+
+    'token' => [
+        // Absolute path of a file outside the web root holding the API token. Used when
+        // CLOUDFLARE_API_TOKEN is not set in core/custom/.env, and the only place a token saved
+        // from the manager is written to (mode 600). Empty: saving from the manager is refused.
+        'file' => '',
+        // Seconds a token check (verify + permission probes) stays cached in acf_state.
+        'check_ttl' => 3600,
+    ],
+
+    'zones' => [
+        // Host/site-key -> zone id map. Empty: core/custom/config/aCloudflare/zones.php.
+        'file' => '',
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,
