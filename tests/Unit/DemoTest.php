@@ -37,6 +37,7 @@ beforeEach(function () {
     config([Config::KEY => require dirname(__DIR__, 2) . '/config/aCloudflare.php']);
     DemoCommand::$settingsFile = $this->dir . '/settings/aCloudflare.php';
     DemoCommand::$tokenFile = $this->dir . '/secret/demo-token';
+    DemoCommand::$imageDir = $this->dir . '/www/assets/images';
     DemoCommand::$invalidate = function (): void {
         $this->invalidated++;
     };
@@ -51,7 +52,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    DemoCommand::$settingsFile = DemoCommand::$tokenFile = DemoCommand::$invalidate = null;
+    DemoCommand::$settingsFile = DemoCommand::$tokenFile = DemoCommand::$invalidate = DemoCommand::$imageDir = null;
     EdgeSettings::useDir(null);
 });
 
@@ -107,6 +108,50 @@ it('seeds the simulator settings, zone, journal, IP rules, suggestions and the s
         ->and(State::get(TokenCheck::STATE_KEY)['status'] ?? null)->toBe('active')
         ->and(ZoneDoctor::state())->toHaveKey(FakeCloudflare::ZONE_ID)
         ->and(GraphQl::stored())->toHaveKey(FakeCloudflare::ZONE_ID);
+});
+
+it('seeds one cfImage demo page and its picture, also when run again', function () {
+    acfDemo($this->app);
+    Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->update(['content' => 'stale']);
+    acfDemo($this->app);
+
+    $pages = Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->get();
+
+    expect($pages)->toHaveCount(1)
+        ->and($pages->first()->content)->toContain('[[cfImage? &src=`/assets/images/cfimage-demo.png`')
+        ->and($pages->first()->published)->toBe(1)
+        ->and($pages->first()->cacheable)->toBe(0)
+        ->and(getimagesize($this->dir . '/www/assets/images/cfimage-demo.png')[0])->toBe(1600);
+});
+
+it('writes the closure rows of the cfImage demo page', function () {
+    $schema = Capsule::schema();
+    $schema->create('site_content_closure', function ($t) {
+        $t->integer('ancestor');
+        $t->integer('descendant');
+        $t->integer('depth');
+    });
+
+    acfDemo($this->app);
+    $id = (int) Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->value('id');
+    acfDemo($this->app);
+
+    expect(Capsule::table('site_content_closure')->where('descendant', $id)->get(['ancestor', 'depth'])->map(fn ($r) => [(int) $r->ancestor, (int) $r->depth])->all())->toBe([[$id, 0]]);
+    $schema->drop('site_content_closure');
+});
+
+it('leaves a foreign document with the cfImage demo alias untouched', function () {
+    $id = Capsule::table('site_content')->insertGetId(['pagetitle' => 'Mine', 'alias' => DemoCommand::IMAGE_ALIAS, 'parent' => 5, 'published' => 0, 'content' => 'keep']);
+
+    acfDemo($this->app);
+
+    $page = Capsule::table('site_content')->where('alias', DemoCommand::IMAGE_ALIAS)->get();
+
+    expect($page)->toHaveCount(1)
+        ->and($page->first()->id)->toBe($id)
+        ->and($page->first()->content)->toBe('keep')
+        ->and($page->first()->parent)->toBe(5)
+        ->and(State::get(DemoCommand::STATE_KEY)['page_id'] ?? null)->toBeNull();
 });
 
 it('replaces only its own rows when run again and keeps other settings of the override', function () {

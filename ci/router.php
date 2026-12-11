@@ -29,7 +29,8 @@ $root = rtrim(str_replace('\\', '/', (string) $_SERVER['DOCUMENT_ROOT']), '/');
 $file = $root . $uri;
 
 if (preg_match('#^/(core|views|vendor|tmp)(/|$)#', $uri)
-    || preg_match('#^/assets/(cache|backup|export|import)(/|$)#', $uri)
+    // assets/cache/.htaccess lets images through (cfImage's local WebP thumbnails live there).
+    || (preg_match('#^/assets/(cache|backup|export|import)(/|$)#', $uri) && !preg_match('#^/assets/cache/.*\.(jpe?g|png|gif|webp|avif|bmp|ico)$#i', $uri))
     || preg_match('#^/assets/.*\.php$#i', $uri)
     || preg_match('#\.(sql|sqlite|db|log|bak|old|orig|save|swp|swo|tpl|inc|ini|env|dist|example|yml|yaml|lock|tar)(\.(gz|bz2|xz|zip|tgz))?$#i', $uri)
     || preg_match('#(^|/)\.#', $uri)) {
