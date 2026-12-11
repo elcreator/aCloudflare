@@ -14,9 +14,11 @@ use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\RuleSync;
+use Elcreator\aCloudflare\Security\Turnstile;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
+use Elcreator\aCloudflare\Support\TurnstileKeys;
 use Elcreator\aCloudflare\Support\WhatSiteSees;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +54,37 @@ final class Dashboard
             'rules' => self::rules(new RuleSync(null, $zones, null, null, $tokens)),
             'doctor' => self::doctor(Actions::may(Actions::MANAGE)),
             'analytics' => self::analytics($zones),
+            'turnstile' => self::turnstile(new TurnstileKeys()),
+        ];
+    }
+
+    /**
+     * Turnstile state for the Security tab. The site key is public (it is in every widget); the
+     * secret is never shown.
+     *
+     * @return array<string, mixed>
+     */
+    public static function turnstile(TurnstileKeys $keys): array
+    {
+        $source = $keys->source();
+        $on = (new Turnstile($keys))->enabled();
+
+        try {
+            $captcha = (string) evo()->getConfig('use_captcha') === '1';
+        } catch (\Throwable) {
+            $captcha = false;
+        }
+
+        return [
+            'enabled' => $on,
+            'switched_off' => !Config::turnstileEnabled(),
+            'source' => $source,
+            'site_key' => (string) $keys->siteKey(),
+            'file' => $keys->file(),
+            'shadowed' => in_array($source, ['env', 'test'], true),
+            'can_save' => $keys->file() !== '',
+            'captcha' => $on && $captcha,
+            'forms' => ['asocial' => Config::turnstileForm('asocial'), 'scommerce' => Config::turnstileForm('scommerce')],
         ];
     }
 

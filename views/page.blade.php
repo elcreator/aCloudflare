@@ -454,8 +454,58 @@
     </div>
 </section>
 
+@php
+    $ts = $d['turnstile'];
+@endphp
 <section class="acf-panel" data-acf-panel="security" hidden>
-    <div class="acf-card"><p class="acf-muted">{{ $t('page_tab_later') }}</p></div>
+    <div class="acf-grid">
+        <div class="acf-card" data-acf-turnstile>
+            <h2>{{ $t('turnstile_title') }}</h2>
+            <p>{{ $t('turnstile_intro') }}</p>
+            <p>
+                <span class="acf-badge {{ $ts['enabled'] ? 'acf-yes' : 'acf-no' }}">{{ $ts['enabled'] ? $t('turnstile_on') : $t('turnstile_off') }}</span>
+                @if ($ts['source'] === 'test')
+                    <span class="acf-muted">{{ $t('turnstile_source_test') }}</span>
+                @elseif ($ts['source'] === 'env')
+                    <span class="acf-muted">{{ $t('page_source_env') }}</span>
+                @elseif ($ts['source'] === 'file')
+                    <span class="acf-muted">{{ $t('page_source_file') }}</span>
+                @endif
+            </p>
+            @if ($ts['switched_off'])
+                <p class="acf-muted">{{ $t('turnstile_switched_off') }}</p>
+            @elseif ($ts['source'] === null)
+                <p class="acf-muted">{{ $t('turnstile_no_keys') }}</p>
+            @else
+                <p>{{ $t('turnstile_site_key') }}: <code>{{ $ts['site_key'] }}</code></p>
+            @endif
+            @if ($ts['captcha'])
+                <p class="acf-notice">{{ $t('origin_turnstile_captcha') }}</p>
+            @endif
+            <p class="acf-muted">{{ $t('turnstile_forms_hint') }}</p>
+        </div>
+
+        @if ($manage)
+            <div class="acf-card">
+                <h2>{{ $t('turnstile_keys_save') }}</h2>
+                @if ($ts['shadowed'])
+                    <p class="acf-notice">{{ $t('turnstile_keys_shadowed') }}</p>
+                @endif
+                @if ($ts['can_save'])
+                    <form data-acf-form="turnstile/keys" autocomplete="off">
+                        <input type="text" name="site_key" autocomplete="off" aria-label="{{ $t('turnstile_site_key') }}" placeholder="{{ $t('turnstile_site_key') }}">
+                        <input type="password" name="secret_key" autocomplete="new-password" aria-label="{{ $t('turnstile_secret_key') }}" placeholder="{{ $t('turnstile_secret_key') }}">
+                        <div class="acf-row">
+                            <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
+                            <span class="acf-muted">{{ $t('page_token_file', ['file' => $ts['file']]) }}</span>
+                        </div>
+                    </form>
+                @else
+                    <p class="acf-muted">{{ $t('turnstile_keys_file_missing') }}</p>
+                @endif
+            </div>
+        @endif
+    </div>
 </section>
 
 @php

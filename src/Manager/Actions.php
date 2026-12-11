@@ -18,6 +18,7 @@ use Elcreator\aCloudflare\Support\EdgeSettings;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
+use Elcreator\aCloudflare\Support\TurnstileKeys;
 use Elcreator\aCloudflare\Support\WhatSiteSees;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use Illuminate\Container\Container;
@@ -170,6 +171,31 @@ final class Actions
         (new TokenCheck($this->tokens, $this->zones))->forget();
 
         return Dashboard::token($this->tokens);
+    }
+
+    /**
+     * Save the Turnstile site key and secret to `turnstile.keys_file` (never the database).
+     *
+     * @return array<string, mixed> the Turnstile state as the page shows it
+     * @throws ActionException
+     */
+    public function saveTurnstileKeys(mixed $siteKey, mixed $secret, ?TurnstileKeys $keys = null): array
+    {
+        $this->authorize(self::MANAGE);
+
+        if (!is_string($siteKey) || !is_string($secret) || trim($siteKey) === '' || trim($secret) === '') {
+            throw ActionException::invalid(['turnstile' => Lang::get('turnstile_keys_invalid')]);
+        }
+
+        $keys ??= new TurnstileKeys();
+
+        try {
+            $keys->save($siteKey, $secret);
+        } catch (RuntimeException $e) {
+            throw ActionException::invalid(['turnstile' => $e->getMessage()]);
+        }
+
+        return Dashboard::turnstile($keys);
     }
 
     /**

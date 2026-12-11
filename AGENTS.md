@@ -45,6 +45,10 @@ src/Analytics/               GraphQl (GraphQL Analytics fetch + acf_state store,
 src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
                              Policy (never-block guard), IpActionJob (`ip_action`), ThreatListener (aAnalytics events),
                              Suggestions (acf_state `ip_suggestions`), Signals (soft `aanalytics.signals` accessor)
+src/Security/                Turnstile (widget + siteverify, plain Guzzle, handler binding `aCloudflare.turnstile.handler`),
+                             TurnstilePipe (login pipe), TurnstileHooks (pipe config, login form, sCommerce rule, Blade, Latte),
+                             FormListerRule, LatteExtension (file-guarded on Latte\Extension)
+src/Support/                 also TurnstileKeys (site key + secret, like the token), SecretFile (shared safe atomic write)
 tests/                       Pest, borrowed core autoloader, in-memory SQLite built by the real migrations
 ```
 
@@ -251,6 +255,22 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   `enabled` 1/0). RUM (`Analytics\WebAnalytics`) is account-level (`accounts/<id>/rum/site_info`, account from
   `GET zones/<id>`), not probed; an auth refusal is stored as `read_only` in acf_state `web_analytics`. "Keep one beacon"
   shows when `Signals::vitalsSummary()` returns an array. Endpoints UNVERIFIED.
+- **Turnstile**: keys (`Support\TurnstileKeys`, first complete pair): `turnstile.test_keys` (Cloudflare dummy keys),
+  env/.env `CLOUDFLARE_TURNSTILE_SITE_KEY` + `CLOUDFLARE_TURNSTILE_SECRET_KEY`, then JSON `turnstile.keys_file` (mode 600,
+  same path rules as the token via `SecretFile`). A half pair = off. Off (no keys, `turnstile.enabled` false, package off)
+  = every check passes, every widget is ''. `register()` appends `Security\TurnstilePipe` to `cms.auth.pipeline.login`
+  once; a flat pipeline list is moved under `*` first (a `login` key in a list makes the core drop the list). The pipe
+  vetoes with `ServiceActionException` for every manager login (`Turnstile::managerRequest()`, seam
+  `$managerRequest`; checked first: LogInOut passes raw `$_POST`, so a posted `social` must not skip it) and, with
+  `turnstile.forms.asocial`, aSocial's form (`social === false`); every other `UserManager::login` caller passes. Token from the attempt data, else `$_POST`. Never log the attempt.
+  siteverify answers are memoised per secret+token for the request (tokens are single-use); 5xx/transport errors
+  follow `turnstile.fail_open` (logged), `success:false` always refuses. `api.fake_api` answers siteverify locally.
+  The manager login form gets the widget plus a wrap of `XMLHttpRequest#send` adding the field to the hand-built
+  `ajax=1&username=` body (both login.tpl), and `turnstile.reset()` after a non-redirect answer. sCommerce: listener
+  writes into the by-reference `rules` of `sCommerce.CheckoutValidationRules` (opt-in `forms.scommerce`). Snippet
+  `cfTurnstile` = string callable `Turnstile::snippet` (evalSnippet calls strings without `;`). Doctor item `turnstile`
+  (OriginCheck::local) warns while `use_captcha` = 1. POST `/turnstile/keys` (`site_key`, `secret_key`).
+- **Blade**: never mix `@php(...)` with `@php ... @endphp` blocks in one view (the inline form then swallows the file).
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
   `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted, contentType, cacheable, template, pagetitle, content;

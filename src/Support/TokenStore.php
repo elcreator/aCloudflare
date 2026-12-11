@@ -106,35 +106,7 @@ final class TokenStore
             throw new RuntimeException(Lang::get('token_invalid_format'));
         }
 
-        $file = $this->writableFile();
-        $dir = dirname($file);
-
-        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
-            throw new RuntimeException(Lang::get('token_write_failed'));
-        }
-
-        $temp = $dir . '/.acf-token-' . bin2hex(random_bytes(6));
-        $umask = umask(0077);
-
-        try {
-            if (@file_put_contents($temp, $token . "\n", LOCK_EX) === false) {
-                throw new RuntimeException(Lang::get('token_write_failed'));
-            }
-
-            @chmod($temp, 0600);
-
-            if (!@rename($temp, $file)) {
-                throw new RuntimeException(Lang::get('token_write_failed'));
-            }
-
-            @chmod($file, 0600);
-        } finally {
-            umask($umask);
-
-            if (is_file($temp)) {
-                @unlink($temp);
-            }
-        }
+        SecretFile::write($this->file(), $token . "\n", (string) $this->webRoot, (string) $this->corePath, 'token');
     }
 
     /** Remove the token file written from the manager (a .env token is left alone). */
@@ -166,61 +138,6 @@ final class TokenStore
         $token = $file !== '' && is_file($file) && is_readable($file) ? self::clean((string) file_get_contents($file)) : null;
 
         return $token !== null ? ['file', $token] : [null, null];
-    }
-
-    /**
-     * The configured token file, refused when relative or when it could be served: anything
-     * under the web root except core/custom/ (where core/custom/.env already lives; nginx sites
-     * must keep core/ closed, as the CMS requires anyway).
-     */
-    private function writableFile(): string
-    {
-        $file = $this->file();
-
-        if ($file === '') {
-            throw new RuntimeException(Lang::get('token_file_missing'));
-        }
-
-        if (!preg_match('#^(/|[A-Za-z]:[/\\\\])#', $file) || preg_match('#(^|[/\\\\])\.\.([/\\\\]|$)#', $file)) {
-            throw new RuntimeException(Lang::get('token_file_public'));
-        }
-
-        $normalized = self::normalize($file);
-        $root = self::normalize((string) $this->webRoot) . '/';
-        $custom = self::normalize(Paths::slash((string) $this->corePath) . 'custom') . '/';
-
-        if ($root !== '/' && str_starts_with($normalized, $root) && !str_starts_with($normalized, $custom)) {
-            throw new RuntimeException(Lang::get('token_file_public'));
-        }
-
-        return $file;
-    }
-
-    /**
-     * The canonical path for prefix comparison, without a trailing slash: the nearest existing
-     * ancestor is resolved (symlinks, `..`) and the missing rest appended, since the first save
-     * creates the directory. Lowercased on Windows.
-     */
-    private static function normalize(string $path): string
-    {
-        $path = str_replace('\\', '/', $path);
-        $rest = [];
-
-        while (($real = realpath($path)) === false) {
-            $parent = dirname($path);
-
-            if ($parent === $path) {
-                break;
-            }
-
-            array_unshift($rest, basename($path));
-            $path = $parent;
-        }
-
-        $base = $real !== false ? str_replace('\\', '/', $real) : $path;
-        $full = rtrim($base . ($rest !== [] ? '/' . implode('/', $rest) : ''), '/');
-
-        return PHP_OS_FAMILY === 'Windows' ? strtolower($full) : $full;
     }
 
     private static function fromEnvFile(string $file): ?string

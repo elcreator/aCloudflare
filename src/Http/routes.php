@@ -27,4 +27,5 @@ Route::post('/doctor/fix', [ApiController::class, 'fixSetting'])->name('aCloudfl
 Route::post('/doctor/origin', [ApiController::class, 'checkOrigin'])->name('aCloudflare.doctor_origin');
 Route::post('/doctor/scan', [ApiController::class, 'scanTemplates'])->name('aCloudflare.doctor_scan');
 Route::post('/analytics/refresh', [ApiController::class, 'refreshAnalytics'])->name('aCloudflare.analytics_refresh');
+Route::post('/turnstile/keys', [ApiController::class, 'saveTurnstileKeys'])->name('aCloudflare.turnstile_keys');
 Route::post('/analytics/rum', [ApiController::class, 'webAnalytics'])->name('aCloudflare.analytics_rum');

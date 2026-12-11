@@ -111,6 +111,32 @@ return [
         'path_rows' => 1000,
     ],
 
+    'turnstile' => [
+        // Cloudflare Turnstile on the manager login (and the opt-in forms below). Needs a site key
+        // and a secret: CLOUDFLARE_TURNSTILE_SITE_KEY / CLOUDFLARE_TURNSTILE_SECRET_KEY in
+        // core/custom/.env, or keys_file. Without keys nothing changes.
+        'enabled' => true,
+        // Absolute path of a JSON file outside the web root ({"site_key": ..., "secret_key": ...}),
+        // written mode 600 when the keys are saved from the manager. Never the database.
+        'keys_file' => '',
+        // Use Cloudflare's dummy keys instead (CI and demos): pass | fail | challenge. '' = real keys.
+        'test_keys' => '',
+        // Let a login through when siteverify cannot be reached (network error, 5xx), with a log line,
+        // so an outage at Cloudflare never locks the manager. A refused token is always refused.
+        'fail_open' => true,
+        // Seconds for the siteverify call.
+        'timeout' => 5,
+        // Widget theme: auto | light | dark.
+        'theme' => 'auto',
+        // Opt-in recipes: put [[cfTurnstile]] / @turnstile / {turnstile} into those forms first.
+        // asocial: aSocial's password sign-in form (social callbacks are never checked).
+        // scommerce: sCommerce checkout and quick order (rule via sCommerce.CheckoutValidationRules).
+        'forms' => [
+            'asocial' => false,
+            'scommerce' => false,
+        ],
+    ],
+
     'mcp' => [
         // Offer tools to AI agents when eMCP is installed.
         'enabled' => true,

@@ -23,6 +23,8 @@ use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Queue\STaskQueue;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Rules\RuleSyncJob;
+use Elcreator\aCloudflare\Security\Turnstile;
+use Elcreator\aCloudflare\Security\TurnstileHooks;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\EdgeRanges;
 use Elcreator\aCloudflare\Support\EdgeSettings;
@@ -56,6 +58,12 @@ class aCloudflareServiceProvider extends ServiceProvider
 
         $this->trustCloudflareProxies();
         $this->bindEdge();
+
+        // In register(): the login runs before boot-time listeners could add anything. No IO here;
+        // the pipe looks the keys up at login time and passes everything without them.
+        if (Config::isEnabled() && Config::turnstileEnabled()) {
+            TurnstileHooks::addPipe();
+        }
     }
 
     public function boot(): void
@@ -213,6 +221,14 @@ class aCloudflareServiceProvider extends ServiceProvider
         Integrations::register($events);
         (new ThreatListener())->register($events);
         (new Widget())->register($events);
+
+        if (Config::turnstileEnabled()) {
+            TurnstileHooks::register($this->app, $events);
+
+            if (method_exists($this->app, 'addSnippet')) {
+                $this->addSnippet(TurnstileHooks::SNIPPET, Turnstile::class . '::snippet');
+            }
+        }
     }
 
     protected function inBackend(): bool
