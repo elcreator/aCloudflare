@@ -78,6 +78,43 @@ final class ApiController extends Controller
         return $this->mutate($request, fn () => ['site' => $this->actions()->setRealIp($request->input('enabled'))]);
     }
 
+    /** Optional `zone` (id); else every mapped zone. */
+    public function applyRules(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->applyRules($this->zone($request)));
+    }
+
+    /** Needs `confirm` = true, like Purge Everything. */
+    public function removeRules(Request $request): JsonResponse
+    {
+        return $this->mutate($request, function () use ($request) {
+            $actions = $this->actions();
+            $actions->authorize($actions::MANAGE);
+
+            if (!filter_var($request->input('confirm'), FILTER_VALIDATE_BOOLEAN)) {
+                throw ActionException::invalid(['confirm' => Lang::get('rules_remove_confirm')]);
+            }
+
+            return $actions->removeRules($this->zone($request));
+        });
+    }
+
+    /** `paths`, `cookies`, `query_params`: text with one entry per line. */
+    public function saveBypass(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->saveBypass(
+            $request->input('paths', ''),
+            $request->input('cookies', ''),
+            $request->input('query_params', ''),
+        ));
+    }
+
+    /** Raw: Actions validates it (a non-string is refused, not read as "every zone"). */
+    private function zone(Request $request): mixed
+    {
+        return $request->input('zone');
+    }
+
     private function host(Request $request): ?string
     {
         $host = $request->input('host');

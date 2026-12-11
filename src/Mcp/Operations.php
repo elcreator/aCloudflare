@@ -41,6 +41,12 @@ final class Operations
             'real_ip' => (bool) ($d['site']['enabled'] ?? false),
             'layout_change_pending' => count($d['layout_pending']),
             'queue' => $d['queue']['driver'],
+            'html_cache_rule' => array_map(static fn (array $z) => [
+                'zone' => $z['zone'],
+                'active' => $z['active'],
+                'current' => $z['current'],
+                'applied_at' => $z['applied_at'],
+            ], $d['rules']['zones'] ?? []),
         ];
     }
 
@@ -67,6 +73,39 @@ final class Operations
         }
 
         return $actions->purgeUrls($urls, is_string($host) ? $host : null, 'mcp');
+    }
+
+    /**
+     * Without `apply`: the cache rules as they would be sent (read-only). With `apply` = true:
+     * create or update them in every mapped zone (or `zone`), only the package's own rules.
+     *
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     * @throws ActionException
+     */
+    public static function rulesSync(array $args, ?Actions $actions = null): array
+    {
+        $actions ??= new Actions();
+        $zone = $args['zone'] ?? null;
+
+        if (filter_var($args['apply'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return $actions->applyRules($zone);
+        }
+
+        $rules = $actions->rules();
+
+        return [
+            'applied' => false,
+            'zones' => array_values(array_filter(array_map(static fn (array $z) => [
+                'zone' => $z['zone'],
+                'hosts' => $z['hosts'],
+                'active' => $z['active'],
+                'current' => $z['current'],
+                'expression' => $z['expression'],
+                'rules' => $z['rules'],
+                'sources' => $z['sources'],
+            ], $rules['zones']), static fn (array $z) => !is_string($zone) || $zone === '' || $z['zone'] === strtolower($zone))),
+        ];
     }
 
     /** The one-line error an agent sees. */

@@ -21,7 +21,7 @@ src/Http/Controllers/        Controller (CSRF + JSON envelope), PageController (
 src/Manager/                 Actions (every page/agent action behind its permission), Dashboard (page data, no API
                              call), ActionException (refusal + HTTP status), Ui (evo-ui detection, `$evoUi` test seam)
 src/Mcp/                     Operations (plain, tested), Registration (soft eMCP registration), ToolProvider,
-                             CloudflareTool + Tools/ (StatusTool, PurgeTool): only eMCP ever loads these
+                             CloudflareTool + Tools/ (StatusTool, PurgeTool, RulesSyncTool): only eMCP ever loads these
 src/Queue/                   Dispatcher, Queue, SystemQueue (CMS task queue), STaskQueue (sTask), Job, Jobs
 src/Console/JobHandler       the `acloudflare.job` system task handler (file-guarded on the core interface)
 src/Workers/JobWorker        sTask worker (file-guarded: only exists when sTask exists)
@@ -34,7 +34,9 @@ src/Purge/                   PurgeCollector (request singleton), Purger (send + 
                              DocumentTree (site_content parents/children + makeUrl)
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
-src/Console/                 also PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
+src/Rules/                   BypassRegistry (exclusions from every source), Adapters (soft package table),
+                             CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`)
+src/Console/                 also RulesCommand (cloudflare:rules), PurgeCommand (cloudflare:purge), StatusCommand (cloudflare:status),
                              IpsCommand (cloudflare:ips, scheduled daily 04:17), ExpireCommand (cloudflare:expire, every 5 min)
 src/Edge/                    EdgeService (`acloudflare.edge` binding), IpActions (the only place rules are placed/lifted),
                              Policy (never-block guard), IpActionJob (`ip_action`), ThreatListener (aAnalytics events),
@@ -158,14 +160,14 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   Base URL = path only (`getBaseUrl() . getPathInfo()`): behind Flexible SSL the origin sees http. Views translate through `$t('key')` (= `Lang::get`), which SupportTest scans.
 - **eMCP** (`Mcp\Registration::register()` from `boot()`, not gated on the backend): needs `mcp.enabled`, the
   contract interface and the registry class (names as strings). `cloudflare.status` (read-only, cached check only,
-  no paths/token) and `cloudflare.purge` (`WritesSite`; `urls` + `host` or `document`; no Purge Everything). Rights
+  no paths/token), `cloudflare.purge` (`WritesSite`; `urls` + `host` or `document`; no Purge Everything) and `cloudflare.rules.sync` (`WritesSite`; preview unless `apply: true`, which needs `acloudflare_manage`). Rights
   come from `evo()->hasPermission()` under eMCP's runAs session. Tests must never define the real eMCP names
   (ProviderTest asserts they are absent): the fake registry uses test-only names through the seams.
 - **Edge contract** (`acloudflare.edge`, version 1, bound in `register()` only when enabled; no IO in the
   constructor, no method throws). `isProxiedRequest` = `CF_PEER_ADDR` set or `REMOTE_ADDR` in the ranges (never a
   header alone); `visitorCountry` only when proxied, `XX` -> null; `htmlEdgeCached` reads acf_state
   `html_cache_rule` `{zones: {<zone id>: {active: bool}}}` (C08 must write it); `canBlock` uses
-  `TokenCheck::cached()` only; `edgeStats` null until analytics. Binding callers are automatic: `blockIp` obeys
+  `TokenCheck::cached()` only; `edgeStats` null until analytics. `html_cache_rule` is written by `Rules\RuleSync`. Binding callers are automatic: `blockIp` obeys
   `security.auto_respond` (off -> stored as a suggestion, returns false; challenge -> block downgraded).
 - **IP actions** (`Edge\IpActions`): single addresses only (no CIDR), one `acf_ip_actions` row per zone
   (`zone_id`, migration 000004), row inserted before the POST and deleted if Cloudflare refuses (a duplicate rule is
@@ -183,6 +185,24 @@ tests/                       Pest, borrowed core autoloader, in-memory SQLite bu
   (key `...:lift:<ip>`) only when an active `aAnalytics` row exists. Payloads accepted wrapped or spread.
   A cleared IP is marked in acf_state `ip_cleared`; a queued place carries `at` and is dropped when cleared since.
   The job throws when Cloudflare refuses (`reason: api`), so the task shows as failed.
+- **Cache rules** (`Rules\RuleSync`): `preview()` builds rules locally (no API call) and `apply()` sends exactly those
+  (test compares MockHandler bodies with the preview). Own rules are recognised by `ref` only (`acloudflare_html`,
+  `acloudflare_static`). Entrypoint 404 (quiet, not logged) -> one PUT of the entrypoint with our rules; otherwise only
+  per-rule POST (`position.before = ""`: first, so a person's later rules win) / PATCH / DELETE, never a PUT that would
+  carry foreign rules. Equality via `CacheRuleBuilder::comparable()` (ref, description, expression, action,
+  action_parameters, enabled). One rule per zone, scoped with `http.host in {...}` to the zone's hosts (both www forms,
+  plus hand-written host keys of zones.php). State `html_cache_rule.zones[<id>]` = `{active, rule_id, ruleset_id, hash,
+  static, applied_at}`; a failed zone keeps its previous state. `hash` vs the preview = "out of date" on the page.
+- **Bypass registry**: kinds `paths` (exact, or prefix with trailing `*` -> `starts_with`), `cookies`
+  (`http.cookie contains`), `query_params` (name -> `query contains "name="`, `prefix*` -> `contains "prefix"`).
+  `BypassRegistry::normalize()` rejects quotes, backslashes, whitespace/control chars and inner `*`, so listener
+  answers cannot break out of the expression. Event `aCloudflare.CollectBypass` payload `{zone, hosts}` (wrapped),
+  answer `{paths, cookies, query_params, source?}`; sources are named `event:<source|index>`. Legacy session cookie =
+  `SESSION_COOKIE_NAME` / `genEvoSessionName()` from the core. Documents: published, not deleted, `contentType !=
+  text/html` or `cacheable = 0`, path of `makeUrl(full)`, up to `rules.documents_limit`. User list in acf_state
+  `rules_bypass_user`; saving it queues `rules_sync` (key `acloudflare:rules`) when a rule is live. Manager routes:
+  POST `/rules/apply` (`zone?`), `/rules/remove` (`confirm`=1), `/rules/bypass` (`paths`, `cookies`, `query_params`
+  text). Only Free-plan operators (no regex `matches`); expression length is shown, not capped.
 - **Tests**: `AcfTestCore::$deferred` records `deferAfterResponse()` callbacks (`runDeferred()` runs them),
   `AcfTestCore::$urls` answers `makeUrl()`, `events` is a real `Illuminate\Events\Dispatcher`. Fire CMS events as the core does:
   `events->dispatch('evolution.<Name>', [$params])`. The test `site_content` has id, parent, alias, published, deleted. Console detection
@@ -200,7 +220,7 @@ Run it from the package directory (phpunit.xml is found from the cwd). Never run
 `tests/bootstrap.php` stubs `evo()` (`AcfTestCore`) and the application (`AcfTestApp`, records
 `registerRoutingModule`); `tests/helpers.php` has `acfReset()` (fresh app, empty tables) and the minimal core tables.
 `SupportTest` checks that every `aCloudflare::global.*` / `Lang::get('…')` / `$t('…')` key used in `src/`, `views/` and
-migrations exists in `lang/en` (dynamic `tab_*`, `feature_*`, `state_*` keys: ManagerTest). `acfViews($app)` (ManagerTest)
+migrations exists in `lang/en` (dynamic `tab_*`, `feature_*`, `state_*` keys: ManagerTest). `acfViews($app)` (helpers.php)
 builds a Blade factory to render the page.
 
 ## Conventions
