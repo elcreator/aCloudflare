@@ -17,7 +17,7 @@ A cache rule caches HTML at Cloudflare's edge; when you save, move or publish a 
 **Safety**
 - Real visitor IP from `CF-Connecting-IP`, believed only from Cloudflare addresses: [Real IP](docs/real-ip.md)
 - Settings doctor with one-click fixes and a template scan: [Doctor](docs/doctor-and-redirects.md#settings-doctor)
-- Turnstile for the manager login and forms, WAF templates, panic button, IP blocking for aAnalytics: [Security](docs/security.md)
+- Turnstile for the manager login and forms, WAF templates, panic button, IP blocking for [aAnalytics](https://github.com/elcreator/aAnalytics): [Security](docs/security.md)
 - Origin hardening kit (nginx, Apache, firewall, Authenticated Origin Pulls): [Security](docs/security.md#origin-hardening-kit)
 
 **Insight**

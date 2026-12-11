@@ -1,6 +1,6 @@
 {
   "name": "elcreator/acloudflare",
-  "description": "aCloudflare — connect an Evolution CMS site to Cloudflare on the Free plan: HTML edge cache with purge on content change (\"APO for Evo\"), real visitor IPs, cache rules, a settings doctor and security tools.",
+  "description": "aCloudflare helps Evolution CMS site owners get \"APO for Evo\" on Cloudflare's Free plan by caching anonymous HTML at the edge and purging exactly the pages a save changed.",
   "type": "evolutioncms-plugin",
   "keywords": ["evo", "evocms", "evolution", "evolution-cms", "cloudflare", "cdn", "cache", "purge", "edge"],
   "license": "GPL-3.0-or-later",
