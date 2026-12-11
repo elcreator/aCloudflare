@@ -430,6 +430,7 @@ it('uses daily rows for long ranges and never throws', function () {
     expect($stats)->toMatchArray(['requests' => 6000, 'cached_requests' => 4500, 'dataset' => 'daily', 'host' => null])
         ->and(acfBodyOf($history[0])['variables'])->toBe(['zone' => ACF_EZ1, 'dateFrom' => '2026-11-10', 'dateTo' => '2026-12-10'])
         ->and($edge->edgeStats(new DateTimeImmutable('2026-10-01 UTC'), new DateTimeImmutable('2026-10-20 UTC'), null))->toBeNull()
+        ->and(acfBodyOf($history[1])['variables'])->toBe(['zone' => ACF_EZ1, 'dateFrom' => '2026-10-01', 'dateTo' => '2026-10-19'])
         ->and($edge->edgeStats(new DateTimeImmutable('2026-10-20 UTC'), new DateTimeImmutable('2026-10-01 UTC'), null))->toBeNull();
 });
 
@@ -456,6 +457,9 @@ it('builds the tab from the store with purges as annotations and humans from aAn
         ->and($data['groups']['items']['home']['ratio'])->toBe(0.9)
         ->and($data['comparison']['24h'])->toBe(['human' => 30, 'page_views' => 50, 'requests' => 200, 'bot_share' => 0.4])
         ->and($signals->calls)->toHaveCount(3)
+        // Whole local days ending today, as aAnalytics counts them (ACF_AN_NOW = 2026-12-10 12:30 UTC).
+        ->and(array_column($signals->calls, 0))->toBe(['2026-12-10T00:00:00+00:00', '2026-12-04T00:00:00+00:00', '2026-11-11T00:00:00+00:00'])
+        ->and(array_unique(array_column($signals->calls, 1)))->toBe(['2026-12-10T12:30:00+00:00'])
         ->and($data['rum']['vitals'])->toBeTrue();
 
     acfViews($this->app);

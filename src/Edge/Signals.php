@@ -176,6 +176,11 @@ final class Signals
             return true;
         }
 
+        // aAnalytics v1 answers `verified_bot` as the verified crawler's name, '' when none.
+        if (is_string($score['verified_bot'] ?? null) && trim($score['verified_bot']) !== '') {
+            return true;
+        }
+
         foreach (['class', 'kind', 'type', 'category'] as $key) {
             if (in_array(strtolower((string) ($score[$key] ?? '')), ['good_bot', 'verified_bot'], true)) {
                 return true;

@@ -581,11 +581,14 @@ final class Dashboard
             return null;
         }
 
-        $to = (new \DateTimeImmutable())->setTimestamp($now);
+        // aAnalytics counts whole local days, every day the range touches: ask for the period's
+        // number of days ending today (now - N days would add a day, 24h would count two).
+        $to = (new \DateTimeImmutable('now', new \DateTimeZone(date_default_timezone_get())))->setTimestamp($now);
+        $today = $to->setTime(0, 0);
         $out = [];
 
         foreach (GraphQl::PERIODS as $period => $days) {
-            $human = Signals::humanPageviews($to->modify('-' . $days . ' days'), $to, null);
+            $human = Signals::humanPageviews($today->modify('-' . ($days - 1) . ' days'), $to, null);
             $views = (int) ($periods[$period]['page_views'] ?? 0);
             $out[$period] = [
                 'human' => $human,
