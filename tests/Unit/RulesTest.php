@@ -11,6 +11,7 @@ use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Rules\Adapters;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Rules\CacheRuleBuilder;
+use Elcreator\aCloudflare\Rules\Languages;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Rules\RuleSyncJob;
 use Elcreator\aCloudflare\Support\State;
@@ -135,6 +136,91 @@ it('finds documents that are not text/html or not cacheable', function () {
     $merged = (new BypassRegistry(new Adapters(static fn () => false)))->collect();
 
     expect($merged['sources']['documents']['paths'])->toBe(['/ads.txt', '/form/']);
+});
+
+/** A stand-in for the sLang service: only the methods the reader calls. */
+function acfFakeSLang(string $front, string $default, bool $inUrl, array $map = []): object
+{
+    return new class ($front, $default, $inUrl, $map) {
+        public function __construct(private string $front, private string $default, private bool $inUrl, private array $map)
+        {
+        }
+
+        public function langFront(): array
+        {
+            return explode(',', $this->front);
+        }
+
+        public function langDefault(): string
+        {
+            return $this->default;
+        }
+
+        public function defaultInUrl(): bool
+        {
+            return $this->inUrl;
+        }
+
+        public function langSegment(string $locale): string
+        {
+            return $this->map[$locale] ?? $locale;
+        }
+    };
+}
+
+it('lists page paths under every sLang language, following the default-language URL mode', function () {
+    $bare = Languages::detect(null, static fn () => acfFakeSLang('sk, en', 'sk', false));
+    $shown = Languages::detect(null, static fn () => acfFakeSLang('sk,en', 'sk', true));
+    $mapped = new Languages(['sk' => 'sk', 'en' => 'english', 'uk' => 'ua'], 'sk', false);
+    $subdir = new Languages(['sk' => 'sk', 'en' => 'en'], 'sk', false, '/shop');
+
+    expect($bare->expand(['/cart/', '/checkout/', '/scommerce/*']))->toBe(['/cart/', '/en/cart/', '/checkout/', '/en/checkout/', '/scommerce/*', '/en/scommerce/*'])
+        // A path already under a language is stripped first: never /en/en/.
+        ->and($bare->variants('/en/cart/'))->toBe(['/en/cart/', '/cart/'])
+        // Without the default in URLs, /sk/ is not a language prefix but a page alias.
+        ->and($bare->variants('/sk/page/'))->toBe(['/sk/page/', '/en/sk/page/'])
+        ->and($shown->variants('/sk/cart/'))->toBe(['/sk/cart/', '/en/cart/'])
+        ->and($shown->variants('/cart'))->toBe(['/cart', '/sk/cart', '/en/cart'])
+        ->and($mapped->variants('/english/account/*'))->toBe(['/english/account/*', '/account/*', '/ua/account/*'])
+        // A language home stays alone, so one excluded home does not exclude the others.
+        ->and($bare->variants('/en/'))->toBe(['/en/'])
+        ->and($bare->variants('/en/*'))->toBe(['/en/*'])
+        ->and($shown->variants('/sk/*'))->toBe(['/sk/*'])
+        ->and($subdir->variants('/shop/cart/'))->toBe(['/shop/cart/', '/shop/en/cart/'])
+        ->and($subdir->variants('/elsewhere/'))->toBe(['/elsewhere/']);
+});
+
+it('finds no languages without sLang or with a single unprefixed language', function () {
+    expect(Languages::detect())->toBeNull()
+        ->and(Languages::detect('Acf\Missing\sLang'))->toBeNull()
+        ->and(Languages::detect(null, static fn () => acfFakeSLang('sk', 'sk', false)))->toBeNull()
+        ->and(Languages::detect(null, static fn () => throw new RuntimeException('broken')))->toBeNull()
+        ->and(Languages::detect(null, static fn () => acfFakeSLang('sk', 'sk', true))?->variants('/cart/'))->toBe(['/cart/', '/sk/cart/']);
+});
+
+it('excludes the language twins of documents and the person\'s list, but not package routes', function () {
+    BypassRegistry::saveUser(['paths' => ['/thank-you/'], 'cookies' => [], 'query_params' => []]);
+    $this->app->make('events')->listen(BypassRegistry::EVENT, fn () => ['source' => 'aFina', 'paths' => ['/afina/webhooks/*']]);
+    $languages = new Languages(['sk' => 'sk', 'en' => 'en'], 'sk', false);
+    $registry = new BypassRegistry(new Adapters(static fn ($c) => $c === 'Seiger\sCommerce\sCommerce'), static fn () => ['/cart/', '/checkout/'], null, $languages);
+    $merged = $registry->collect();
+    $expression = (new CacheRuleBuilder())->expression(['example.com'], $merged);
+
+    expect($merged['sources']['documents']['paths'])->toBe(['/cart/', '/checkout/', '/en/cart/', '/en/checkout/'])
+        ->and($merged['sources']['user']['paths'])->toBe(['/en/thank-you/', '/thank-you/'])
+        ->and($merged['sources']['core']['paths'])->toBe(['/install*', '/manager*'])
+        ->and($merged['sources']['sCommerce']['paths'])->toBe(['/scommerce/*'])
+        ->and($merged['sources']['event:aFina']['paths'])->toBe(['/afina/webhooks/*'])
+        ->and(BypassRegistry::user()['paths'])->toBe(['/thank-you/'])
+        ->and($expression)->toContain('http.request.uri.path eq "/en/cart/"')
+        ->and($expression)->toContain('http.request.uri.path eq "/en/thank-you/"')
+        ->and($expression)->not->toContain('/en/manager')
+        ->and($expression)->not->toContain('/en/scommerce/');
+
+    $plain = (new BypassRegistry(new Adapters(static fn () => false), static fn () => ['/cart/']))->collect();
+
+    expect($plain['sources']['documents']['paths'])->toBe(['/cart/'])
+        ->and($plain['sources']['user']['paths'])->toBe(['/thank-you/']);
 });
 
 it('adds an adapter only when its package is installed, and stops bypassing marketing when told', function () {

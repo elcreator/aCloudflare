@@ -351,7 +351,30 @@ it('stores a scan run from the page and shows it on the Doctor tab', function ()
         ->and(State::get(Dashboard::TEMPLATE_SCAN)['total'])->toBe(1)
         ->and($html)->toContain('data-acf-templates')
         ->and($html)->toContain('#2 Cart')
-        ->and($html)->toContain('Uncached snippet');
+        ->and($html)->toContain('Uncached snippet')
+        ->and($html)->not->toContain('data-acf-csrf-advice');
+});
+
+it('advises serving the CSRF token by script when a cacheable page prints one', function () {
+    Capsule::table('site_templates')->insert(['id' => 3, 'templatename' => 'Contact', 'templatealias' => '', 'content' => '<form>@csrf</form>']);
+    Capsule::table('site_content')->insert(['id' => 6, 'parent' => 0, 'alias' => 'contact', 'template' => 3, 'pagetitle' => 'Contact']);
+    acfDoctor(acfDoctorReads(), $history);
+    $this->app->console = true;
+
+    (new ApiController())->scanTemplates(acfDoctorPost('doctor/scan'));
+    acfViews($this->app);
+    $html = (string) (new PageController())->index(Request::create('https://site.test/manager/modules/abc/'));
+
+    $command = new DoctorCommand();
+    $command->setLaravel($this->app);
+    $command->run(new ArrayInput(['--scan' => true]), $out = new BufferedOutput());
+
+    expect(TemplateScan::found(State::get(Dashboard::TEMPLATE_SCAN), 'csrf'))->toBeTrue()
+        ->and(TemplateScan::found(State::get(Dashboard::TEMPLATE_SCAN), 'redirect'))->toBeFalse()
+        ->and(TemplateScan::found(null, 'csrf'))->toBeFalse()
+        ->and($html)->toContain('data-acf-csrf-advice')
+        ->and($html)->toContain('serve the token by script')
+        ->and($out->fetch())->toContain('csrf via template')->toContain('serve the token by script');
 });
 
 // ---------------------------------------------------------------- origin check

@@ -8,7 +8,7 @@ TTL "respect origin", Rocket Loader off, Smart Tiered Cache, ...). Reading sends
 press a fix. SSL moves one step at a time (Flexible -> Full -> Strict; Strict needs a valid origin certificate).
 
 It also scans templates, chunks and documents for things that break an edge-cached page (`[!uncached!]` calls, CSRF
-tokens, snippets that redirect), checks the origin (http -> https redirect, `Set-Cookie` on anonymous pages, mixed
+tokens, snippets that redirect; a page printing a CSRF token gets the advice to serve the token by script instead), checks the origin (http -> https redirect, `Set-Cookie` on anonymous pages, mixed
 content, the origin certificate, real IP, worker mode) and links each finding to a server snippet.
 
 ## Edge redirects

@@ -124,6 +124,10 @@ class DoctorCommand extends Command
             $this->line('  doc ' . $document['id'] . ' ' . ($document['url'] ?? '') . ': '
                 . implode('; ', array_map(static fn ($r) => $r['reason'] . ' via ' . $r['via'], $document['reasons'])));
         }
+
+        if (TemplateScan::found($scan, 'csrf')) {
+            $this->warn(Lang::get('doctor_advice_csrf'));
+        }
     }
 
     private static function value(mixed $value): string

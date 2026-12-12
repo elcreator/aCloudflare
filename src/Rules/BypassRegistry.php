@@ -20,6 +20,9 @@ use Illuminate\Support\Facades\Schema;
  *
  * A listener returns `{paths?: [], cookies?: [], query_params?: [], source?: string}`; the payload
  * it receives is `{zone: ?string, hosts: list<string>}`.
+ *
+ * Under sLang the page paths (documents and the person's list) are listed under every front
+ * language ({@see Languages}); package routes and listener answers are not language-routed.
  */
 class BypassRegistry
 {
@@ -31,16 +34,21 @@ class BypassRegistry
 
     public const MARKETING = ['utm_*', 'gclid'];
 
+    /** Sources whose paths are CMS pages, served under every sLang language. */
+    public const PAGE_SOURCES = ['documents', 'user'];
+
     /** @var array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>|null */
     private ?array $documents = null;
 
     /**
      * @param (\Closure(): list<string>)|null $documentPaths test seam for the document scan
+     * @param Languages|false|null $languages null: detect sLang; false: no language prefixes
      */
     public function __construct(
         private ?Adapters $adapters = null,
         private ?\Closure $documentPaths = null,
         private ?UrlBuilder $urls = null,
+        private Languages|false|null $languages = null,
     ) {
     }
 
@@ -77,6 +85,14 @@ class BypassRegistry
 
         $sources['user'] = self::user();
 
+        if (($languages = $this->languages()) !== null) {
+            foreach (self::PAGE_SOURCES as $name) {
+                if (isset($sources[$name])) {
+                    $sources[$name]['paths'] = $languages->expand(self::clean($sources[$name])['paths']);
+                }
+            }
+        }
+
         $clean = [];
 
         foreach ($sources as $name => $entries) {
@@ -101,6 +117,15 @@ class BypassRegistry
         }
 
         return $merged + ['sources' => $clean];
+    }
+
+    private function languages(): ?Languages
+    {
+        if ($this->languages === null) {
+            $this->languages = Languages::detect() ?? false;
+        }
+
+        return $this->languages ?: null;
     }
 
     /** @return array{paths: list<string>, cookies: list<string>, query_params: list<string>} */

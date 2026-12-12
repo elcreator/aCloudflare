@@ -457,6 +457,9 @@
                     @endforeach
                     </tbody>
                 </table>
+                @if (\Elcreator\aCloudflare\Doctor\TemplateScan::found($doctor['templates'], 'csrf'))
+                    <p class="acf-notice" data-acf-csrf-advice>{{ $t('doctor_advice_csrf') }}</p>
+                @endif
             @endif
         </div>
     </div>

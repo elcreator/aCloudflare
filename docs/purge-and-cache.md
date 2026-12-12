@@ -41,3 +41,7 @@ is not `text/html` or has `cacheable = 0`, match an endpoint of an installed pac
 aMount, sApi, eMCP, aFina, aVoucher), or match the list on the Cache rules tab. Other packages add their own exclusions by
 listening to the string event `aCloudflare.CollectBypass` (`{zone, hosts}`) and returning
 `{paths: [], cookies: [], query_params: [], source: 'name'}`; a path ending in `*` is a prefix.
+
+With sLang, the document paths and the list on the Cache rules tab are excluded under every front-end language:
+`/cart/` also excludes `/en/cart/`, following sLang's URL segments and whether the default language has a prefix.
+Package endpoints and event answers are not language-routed and stay as given.

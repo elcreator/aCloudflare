@@ -95,6 +95,18 @@ class TemplateScan
         return ['templates' => $templates, 'documents' => $documents, 'total' => $total + count($documents)];
     }
 
+    /** Whether a scan result (also one stored earlier) lists a reason anywhere. */
+    public static function found(?array $scan, string $reason): bool
+    {
+        foreach ([...($scan['templates'] ?? []), ...($scan['documents'] ?? [])] as $entry) {
+            if (in_array($reason, array_column((array) ($entry['reasons'] ?? []), 'reason'), true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return list<string> names of snippets calling sendRedirect() */
     private function redirectingSnippets(): array
     {

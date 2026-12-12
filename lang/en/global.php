@@ -219,6 +219,7 @@ return [
     'doctor_reason_uncached' => 'Uncached snippet',
     'doctor_reason_csrf' => 'CSRF token (session)',
     'doctor_reason_redirect' => 'Redirect with a session cookie',
+    'doctor_advice_csrf' => 'A CSRF token printed into a page the edge caches is the same for every visitor, and printing it starts a session for each anonymous one. To keep such pages cacheable, serve the token by script: leave it out of the HTML and let a small script fetch it from an uncached URL (one in your exclusions) and put it into the form before it is sent.',
     'origin_site_url_pinned' => 'Purge URLs from workers use the configured purge.site_url :url.',
     'origin_site_url_cli' => 'Console workers build URLs with :url.',
     'origin_site_url_local' => 'Console workers build URLs with :url, so purges from the queue miss. Define EVO_SITE_URL for the CLI (core/custom/define.inc.php) or set purge.site_url.',
