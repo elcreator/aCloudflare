@@ -8,7 +8,8 @@ All soft: detected with `class_exists` / table checks, never required.
 - **sTask**: runs the package's jobs instead of the CMS task worker (`queue.driver`).
 - **eMCP**: tools `cloudflare.status`, `cloudflare.purge`, `cloudflare.rules.sync` and, when eMCP has destructive
   tools, `cloudflare.under_attack`.
-- **sCommerce**: product/category saves purge their pages; checkout can require Turnstile.
+- **sCommerce**: product/category saves purge their pages, the categories by prefix with every facet and page
+  ([purge-and-cache.md](purge-and-cache.md#products-facets-and-pages)); checkout can require Turnstile.
 - **sSeo**: redirects go to the edge; a changed URL purges the old one.
 - **aDataForSeo**, **aIMage**: their changes purge the affected pages (event names are proposals upstream).
 - **aSocial**, **FormLister**, **aLatteX**, **sGallery**, **DocLister**: Turnstile and cfImage entry points.

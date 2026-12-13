@@ -31,6 +31,7 @@ return [
     'purge_escalated_note' => 'Escalated to Purge Everything: :why',
     'purge_why_rate_limited' => 'Cloudflare rate limit reached',
     'purge_why_too_many' => ':count URLs need more than the allowed batches of :size',
+    'purge_why_too_many_prefixes' => ':count prefixes need more than :max requests of 100',
     'purge_gave_up' => 'Gave up after :attempts attempt(s): :error',
     'purge_queue_failed' => 'A purge could not be queued for later: :error',
 
@@ -132,6 +133,7 @@ return [
     'page_status' => 'Status',
     'page_everything' => 'everything',
     'page_url_count' => ':count URL(s)',
+    'page_prefix_count' => ':count prefix(es), with every deeper path and query string',
     'page_done' => 'Done.',
     'page_failed' => 'Cloudflare refused part of it: see Recent purges.',
     'page_network_error' => 'The request did not reach the server.',

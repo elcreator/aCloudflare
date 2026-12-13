@@ -16,7 +16,25 @@ so.
 
 Other packages can add URLs to every purge by listening to the string event `aCloudflare.CollectPurgeUrls`
 (`{reason, document_id?, urls}`; return more URLs), and learn about finished purges from `aCloudflare.Purged`
-(`{host, urls, all, reason, at}`).
+(`{host, urls, prefixes, all, reason, at}`).
+
+## Products, facets and pages
+
+A changed sCommerce product (saved, duplicated, its stock changed) purges its own URL and the home page by URL, and its
+categories with their ancestors **by prefix**. A prefix covers the category, every deeper path and every query string:
+the facets sCommerce puts in the path (`/water-filters/brand=x;size=10/`), `?page=2`, `?sort=price`. Exact URLs cannot
+name those.
+
+- **Limits:** Cloudflare takes 100 prefixes a request. Free plans allow 5 prefix requests a minute, Pro 5 a second.
+  The merge window (`purge.window`) folds a burst of product saves into one request. More than `purge.prefix_requests`
+  requests (default 3) in one purge: the zone is purged whole.
+- **Rate limits:** a rate-limited prefix purge is retried through the queue, not escalated: Purge Everything counts
+  against the same limit.
+- **Journal:** it lists prefixes as `host/path*`.
+- **Code:** `PurgeCollector::prefix()` does the same for your own pages.
+- **Off:** `purge.prefixes` set to false purges the categories by their exact URLs again.
+
+The site root is never purged as a prefix (that would be everything): it goes as its exact URL.
 
 ## Files
 

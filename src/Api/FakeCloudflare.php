@@ -173,6 +173,23 @@ final class FakeCloudflare
 
         $body = is_array($body) ? $body : [];
         $files = $body['files'] ?? null;
+        $prefixes = $body['prefixes'] ?? null;
+
+        if (is_array($prefixes) && $prefixes !== []) {
+            if (count($prefixes) > 100) {
+                return self::error(400, 1004, 'Purge requests are limited to 100 prefixes per request');
+            }
+
+            foreach ($prefixes as $prefix) {
+                if (!is_string($prefix) || str_contains($prefix, '://') || strpbrk($prefix, '?#') !== false) {
+                    return self::error(400, 1012, 'Do not include a scheme, query string, or fragment in a prefix');
+                }
+            }
+
+            $this->purges[] = ['zone' => $zone, 'body' => $body];
+
+            return self::ok(['id' => bin2hex(random_bytes(16))]);
+        }
 
         if (empty($body['purge_everything']) && (!is_array($files) || $files === [])) {
             return self::error(400, 1012, 'Request must contain one of "purge_everything", "files", "tags", "hosts" or "prefixes"');

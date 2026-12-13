@@ -64,7 +64,8 @@ class StatusCommand extends Command
             (string) $r->created_at,
             $r->host,
             $r->reason,
-            $r->everything ? 'everything' : count((array) json_decode((string) $r->urls, true)) . ' URL(s)',
+            $r->everything ? 'everything' : count((array) json_decode((string) $r->urls, true)) . ' URL(s)'
+                . (($p = count((array) json_decode((string) ($r->prefixes ?? ''), true))) > 0 ? ', ' . $p . ' prefix(es)' : ''),
             $r->status,
             (string) $r->cf_error,
         ])->all());

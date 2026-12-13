@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Integrations;
 
+use Elcreator\aCloudflare\Support\Config;
 use Illuminate\Contracts\Events\Dispatcher;
 
 /**
@@ -69,13 +70,20 @@ final class SCommerce extends Integration
             $listings = [...$listings, ...$this->tree()->ancestors($id)];
         }
 
-        $urls = [...$urls, ...$this->tree()->urlsOf(array_unique($listings))];
+        $listingUrls = $this->tree()->urlsOf(array_unique($listings));
 
-        if ($urls === []) {
+        if ($urls === [] && $listingUrls === []) {
             return;
         }
 
         $urls[] = $this->tree()->siteWide(null)[0];
+
+        // The categories with every facet (/category/color=red/) and page (?page=2) of them.
+        if (Config::purgePrefixes()) {
+            $this->collector()->prefix($listingUrls, 'scommerce');
+        } else {
+            $urls = [...$urls, ...$listingUrls];
+        }
 
         // No document id: a product id is not an Evo document.
         $this->collector()->add($urls, 'scommerce');

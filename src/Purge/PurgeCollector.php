@@ -19,7 +19,7 @@ use Illuminate\Container\Container;
  */
 final class PurgeCollector
 {
-    /** @var array<string, array{reason: string, document_id: ?int, host: ?string, urls: array<string, true>}> */
+    /** @var array<string, array{reason: string, document_id: ?int, host: ?string, urls: array<string, true>, prefixes: array<string, true>}> */
     private array $groups = [];
 
     /** @var array<string, array{reason: string, host: ?string}> */
@@ -57,15 +57,45 @@ final class PurgeCollector
             return;
         }
 
-        $host = $host !== null && trim($host) !== '' ? trim($host) : null;
-        $key = $reason . '|' . ($documentId ?? '') . '|' . ($host ?? '');
-        $this->groups[$key] ??= ['reason' => $reason, 'document_id' => $documentId, 'host' => $host, 'urls' => []];
+        $key = $this->group($reason, $host, $documentId);
 
         foreach ($urls as $url) {
             $this->groups[$key]['urls'][$url] = true;
         }
 
         $this->schedule($reason === 'manual');
+    }
+
+    /**
+     * Purge everything under these URLs: the page, deeper paths and every query string (a category
+     * with its facets and pages). The site root is purged as its exact URL instead.
+     *
+     * @param string|list<string> $urls absolute URLs or paths, as for {@see add()}
+     */
+    public function prefix(string|array $urls, string $reason, ?string $host = null): void
+    {
+        $urls = array_filter(array_map(static fn ($url) => is_string($url) ? trim($url) : '', (array) $urls));
+
+        if ($urls === []) {
+            return;
+        }
+
+        $key = $this->group($reason, $host, null);
+
+        foreach ($urls as $url) {
+            $this->groups[$key]['prefixes'][$url] = true;
+        }
+
+        $this->schedule($reason === 'manual');
+    }
+
+    private function group(string $reason, ?string $host, ?int $documentId): string
+    {
+        $host = $host !== null && trim($host) !== '' ? trim($host) : null;
+        $key = $reason . '|' . ($documentId ?? '') . '|' . ($host ?? '');
+        $this->groups[$key] ??= ['reason' => $reason, 'document_id' => $documentId, 'host' => $host, 'urls' => [], 'prefixes' => []];
+
+        return $key;
     }
 
     /** Purge Everything for the zone of `$host`, or for every mapped zone. */
@@ -95,7 +125,8 @@ final class PurgeCollector
         $requests = [];
 
         foreach ($this->groups as $group) {
-            $requests[] = ['reason' => $group['reason'], 'document_id' => $group['document_id'], 'host' => $group['host'], 'urls' => array_keys($group['urls'])];
+            $requests[] = ['reason' => $group['reason'], 'document_id' => $group['document_id'], 'host' => $group['host'], 'urls' => array_keys($group['urls'])]
+                + ($group['prefixes'] !== [] ? ['prefixes' => array_keys($group['prefixes'])] : []);
         }
 
         foreach ($this->everything as $request) {

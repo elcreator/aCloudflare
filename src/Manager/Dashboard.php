@@ -329,6 +329,7 @@ final class Dashboard
 
         return $rows->map(static function ($row): array {
             $urls = array_values(array_filter((array) json_decode((string) $row->urls, true), 'is_string'));
+            $prefixes = array_values(array_filter((array) json_decode((string) ($row->prefixes ?? ''), true), 'is_string'));
             $message = $row->cf_error !== null && $row->cf_error !== '' ? (string) $row->cf_error : null;
             $done = (string) $row->status === 'done';
 
@@ -341,6 +342,8 @@ final class Dashboard
                 'everything' => (bool) $row->everything,
                 'url_count' => count($urls),
                 'urls' => array_slice($urls, 0, 10),
+                'prefix_count' => count($prefixes),
+                'prefixes' => array_slice($prefixes, 0, 10),
                 'status' => (string) $row->status,
                 'attempts' => (int) $row->attempts,
                 'note' => $done ? $message : null,

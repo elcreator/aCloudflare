@@ -1,6 +1,8 @@
 <?php
 
+use Elcreator\aCloudflare\Api\ApiException;
 use Elcreator\aCloudflare\Api\Client;
+use Elcreator\aCloudflare\Api\FakeCloudflare;
 use Elcreator\aCloudflare\Console\JobHandler;
 use Elcreator\aCloudflare\Purge\PurgeCollector;
 use Elcreator\aCloudflare\Purge\Purger;
@@ -156,9 +158,64 @@ it('dispatches aCloudflare.Purged per host after success', function () {
     ]);
 
     expect($purged)->toBe([
-        ['host' => 'example.com', 'urls' => ['https://example.com/a'], 'all' => false, 'reason' => 'doc_save', 'at' => date(DATE_ATOM, 1_800_000_000)],
-        ['host' => 'www.example.com', 'urls' => ['https://www.example.com/b'], 'all' => false, 'reason' => 'doc_save', 'at' => date(DATE_ATOM, 1_800_000_000)],
+        ['host' => 'example.com', 'urls' => ['https://example.com/a'], 'prefixes' => [], 'all' => false, 'reason' => 'doc_save', 'at' => date(DATE_ATOM, 1_800_000_000)],
+        ['host' => 'www.example.com', 'urls' => ['https://www.example.com/b'], 'prefixes' => [], 'all' => false, 'reason' => 'doc_save', 'at' => date(DATE_ATOM, 1_800_000_000)],
     ]);
+});
+
+it('purges prefixes after the URLs, with no scheme or query, the site root as its exact URL', function () {
+    $purged = [];
+    app('events')->listen(Purger::EVENT_PURGED, function (array $payload) use (&$purged) {
+        $purged[] = $payload;
+    });
+    $collector = PurgeCollector::instance();
+    acfPurger([acfCfOk([]), acfCfOk([])], $history, fn () => 1_800_000_000);
+
+    $collector->add('/shop/toys/robot', 'scommerce');
+    $collector->prefix(['/shop/toys/', 'https://www.example.com/shop/?page=2', '/'], 'scommerce');
+    AcfTestCore::runDeferred();
+
+    expect(array_map(fn ($r) => acfBody($r), $history))->toBe([
+        ['files' => ['https://example.com/shop/toys/robot', 'https://example.com/']],
+        ['prefixes' => ['example.com/shop/toys/', 'www.example.com/shop/']],
+    ])
+        ->and(json_decode(acfJobs()[0]->prefixes, true))->toBe(['example.com/shop/toys/', 'www.example.com/shop/'])
+        ->and(acfJobs()[0]->status)->toBe('done')
+        ->and(array_column($purged, 'prefixes', 'host'))->toBe(['example.com' => ['example.com/shop/toys/'], 'www.example.com' => ['www.example.com/shop/']]);
+});
+
+it('sends prefixes alone without purging everything, and escalates past purge.prefix_requests', function () {
+    config(['cms.settings.aCloudflare.purge' => ['window' => 0, 'prefix_requests' => 1]]);
+    $purger = acfPurger([acfCfOk([]), acfCfOk([])], $history);
+
+    $purger->purge([['reason' => 'scommerce', 'prefixes' => ['/shop/']]]);
+    $purger->purge([['reason' => 'scommerce', 'prefixes' => array_map(fn ($i) => '/c' . $i . '/', range(1, 101))]]);
+
+    expect(acfBody($history[0]))->toBe(['prefixes' => ['example.com/shop/']])
+        ->and(acfBody($history[1]))->toBe(['purge_everything' => true])
+        ->and((bool) acfJobs()[1]->everything)->toBeTrue()
+        ->and(acfJobs()[1]->cf_error)->toContain('101 prefixes need more than 1 requests of 100');
+});
+
+it('retries a rate-limited prefix purge through the queue instead of purging everything', function () {
+    $purger = acfPurger([acfCfError(429, 10000, 'Rate limited')], $history);
+
+    $purger->purge([['reason' => 'scommerce', 'prefixes' => ['/shop/']]]);
+
+    expect($history)->toHaveCount(1)
+        ->and(acfJobs()[0]->status)->toBe('queued')
+        ->and((bool) acfJobs()[0]->everything)->toBeFalse();
+});
+
+it('round-trips prefixes against the fake API, which refuses a scheme or a query string', function () {
+    $fake = new FakeCloudflare(null, [ACF_Z1 => 'example.com']);
+    $client = new Client('tok-fake', $fake);
+
+    $client->post('zones/' . ACF_Z1 . '/purge_cache', ['prefixes' => ['example.com/shop/']]);
+
+    expect($fake->purges[0]['body'])->toBe(['prefixes' => ['example.com/shop/']])
+        ->and(fn () => $client->post('zones/' . ACF_Z1 . '/purge_cache', ['prefixes' => ['https://example.com/shop/']]))->toThrow(ApiException::class)
+        ->and(fn () => $client->post('zones/' . ACF_Z1 . '/purge_cache', ['prefixes' => ['example.com/shop/?a=1']]))->toThrow(ApiException::class);
 });
 
 it('purges everything in every zone, or in the zone of one host', function () {

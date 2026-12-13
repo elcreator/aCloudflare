@@ -37,6 +37,19 @@ function acfTable(string $name): void
     });
 }
 
+function acfAllPrefixes(PurgeCollector $collector): array
+{
+    $prefixes = [];
+
+    foreach ($collector->pending() as $request) {
+        $prefixes = [...$prefixes, ...($request['prefixes'] ?? [])];
+    }
+
+    sort($prefixes);
+
+    return $prefixes;
+}
+
 function acfAllUrls(PurgeCollector $collector): array
 {
     $urls = [];
@@ -84,9 +97,10 @@ it('sCommerce: a product save purges the product, its categories, their listings
         'product' => (object) ['id' => 77, 'link' => 'https://example.com/shop/toys/robot', 'categories' => [11]],
     ]]);
 
-    expect(acfAllUrls($collector))->toBe([
-        'https://example.com/', 'https://example.com/shop/', 'https://example.com/shop/toys/', 'https://example.com/shop/toys/robot',
-    ])->and($collector->pending()[0]['reason'])->toBe('scommerce')
+    // the categories by prefix: with every facet (/shop/toys/color=red/) and page (?page=2) of them
+    expect(acfAllUrls($collector))->toBe(['https://example.com/', 'https://example.com/shop/toys/robot'])
+        ->and(acfAllPrefixes($collector))->toBe(['https://example.com/shop/', 'https://example.com/shop/toys/'])
+        ->and($collector->pending()[0]['reason'])->toBe('scommerce')
         ->and($collector->pending()[0]['document_id'])->toBeNull();
 })->with([
     'evolution.sCommerceAfterProductSave',
@@ -101,7 +115,19 @@ it('sCommerce: reads a flat payload with category models', function () {
 
     $this->events->dispatch('sCommerce.ProductStockChanged', [['url' => '/shop/toys/robot', 'category' => [(object) ['id' => 11]]]]);
 
-    expect(acfAllUrls($collector))->toContain('/shop/toys/robot', 'https://example.com/shop/toys/', 'https://example.com/shop/');
+    expect(acfAllUrls($collector))->toContain('/shop/toys/robot')
+        ->and(acfAllPrefixes($collector))->toBe(['https://example.com/shop/', 'https://example.com/shop/toys/']);
+});
+
+it('sCommerce: purges the categories by their exact URLs when purge.prefixes is off', function () {
+    config(['cms.settings.aCloudflare.purge' => ['prefixes' => false]]);
+    acfTable('s_products');
+    $collector = acfIntegration(SCommerce::class, true);
+
+    $this->events->dispatch('sCommerce.ProductStockChanged', [['url' => '/shop/toys/robot', 'category' => [11]]]);
+
+    expect(acfAllUrls($collector))->toContain('https://example.com/shop/toys/', 'https://example.com/shop/')
+        ->and(acfAllPrefixes($collector))->toBe([]);
 });
 
 it('sCommerce: does nothing when not installed, or when its tables are missing', function (bool $class) {

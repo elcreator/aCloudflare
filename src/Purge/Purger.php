@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Sends purges to Cloudflare and keeps their journal in `acf_purge_jobs`.
  *
- * A request is `{reason, urls?, host?, document_id?, everything?}`. For each URL request the string
+ * A request is `{reason, urls?, prefixes?, host?, document_id?, everything?}`. For each URL request the string
  * event `aCloudflare.CollectPurgeUrls` `{reason, document_id?, urls}` lets other packages return
  * more URLs. URLs are made absolute, deduplicated and grouped by zone; each zone becomes one row.
  *
@@ -27,8 +27,12 @@ use Illuminate\Support\Facades\DB;
  * Batches follow the URL limit Cloudflare names in its errors (kept in acf_state), starting from
  * `purge.batch_size`. Rate-limited, or more batches than `purge.max_batches`: Purge Everything,
  * with a line in the event log. Transient failures are retried through the queue; auth and
- * other refusals fail the row. On success `aCloudflare.Purged` `{host, urls, all, reason, at}`
+ * other refusals fail the row. On success `aCloudflare.Purged` `{host, urls, prefixes, all, reason, at}`
  * is dispatched per host.
+ *
+ * Prefixes (`host/path`, no scheme or query) purge a URL with every deeper path and query string.
+ * Cloudflare takes 100 a request; more requests than `purge.prefix_requests`: Purge Everything. The
+ * site root and paths deeper than 31 segments go as exact URLs.
  */
 final class Purger
 {
@@ -45,6 +49,11 @@ final class Purger
     public const STATE_LIMIT = 'purge_files_limit';
 
     public const STATE_LAST = 'purge_last';
+
+    /** Prefixes Cloudflare takes in one request. */
+    public const PREFIXES_PER_REQUEST = 100;
+
+    private static ?bool $prefixColumn = null;
 
     private ?Client $client;
 
@@ -65,7 +74,7 @@ final class Purger
     /**
      * Journal the requests and send what the merge window allows.
      *
-     * @param list<array{reason?: string, urls?: list<string>, host?: ?string, document_id?: ?int, everything?: bool}> $requests
+     * @param list<array{reason?: string, urls?: list<string>, prefixes?: list<string>, host?: ?string, document_id?: ?int, everything?: bool}> $requests
      * @param bool $now ignore the merge window (an explicit purge from the CLI or the manager)
      * @return list<array<string, mixed>> one outcome per journal row
      */
@@ -206,6 +215,35 @@ final class Purger
                 $bucket['reasons'][$reason] = true;
                 unset($bucket);
             }
+
+            foreach ($this->absoluteList((array) ($request['prefixes'] ?? []), $host) as $url) {
+                $urlHost = ZoneMap::host($url);
+
+                if (UrlBuilder::isLocal($urlHost)) {
+                    $local[$url] = true;
+                    continue;
+                }
+
+                $zone = $this->zones->zoneForHost($urlHost);
+
+                if ($zone === null) {
+                    $unmapped[$urlHost] = true;
+                    continue;
+                }
+
+                $prefix = self::prefixOf($url);
+                $bucket = &$this->bucket($buckets, $zone);
+
+                if ($prefix === null || !self::hasPrefixColumn()) {
+                    $bucket['urls'][$url] = $urlHost;
+                } else {
+                    $bucket['prefixes'][$prefix] = $urlHost;
+                }
+
+                $bucket['hosts'][$urlHost] = true;
+                $bucket['reasons'][$reason] = true;
+                unset($bucket);
+            }
         }
 
         if ($local !== []) {
@@ -221,9 +259,34 @@ final class Purger
 
     private function &bucket(array &$buckets, string $zone): array
     {
-        $buckets[$zone] ??= ['hosts' => [], 'urls' => [], 'everything' => false, 'reasons' => []];
+        $buckets[$zone] ??= ['hosts' => [], 'urls' => [], 'prefixes' => [], 'everything' => false, 'reasons' => []];
 
         return $buckets[$zone];
+    }
+
+    /**
+     * `host/path` as Cloudflare takes a prefix (no scheme, query or fragment); null for the site root
+     * (that would be everything) or a path deeper than the 31 separators Cloudflare allows.
+     */
+    public static function prefixOf(string $url): ?string
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $path = (string) parse_url($url, PHP_URL_PATH);
+
+        if ($host === '' || trim($path, '/') === '' || substr_count($path, '/') > 31) {
+            return null;
+        }
+
+        return $host . $path;
+    }
+
+    private static function hasPrefixColumn(): bool
+    {
+        try {
+            return self::$prefixColumn ??= \Illuminate\Support\Facades\Schema::hasColumn(self::TABLE, 'prefixes');
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** @return list<string> */
@@ -289,6 +352,9 @@ final class Purger
                 'reason' => mb_substr(implode(',', array_keys($bucket['reasons'])), 0, 64),
                 'urls' => $bucket['everything'] ? null : json_encode(array_keys($bucket['urls']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
                 'everything' => $bucket['everything'],
+            ] + (self::hasPrefixColumn() ? [
+                'prefixes' => $bucket['everything'] || $bucket['prefixes'] === [] ? null : json_encode(array_keys($bucket['prefixes']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            ] : []) + [
                 'status' => 'queued',
                 'attempts' => 0,
                 'created_at' => $at,
@@ -303,6 +369,7 @@ final class Purger
     {
         $everything = false;
         $urls = [];
+        $prefixes = [];
 
         foreach ($rows as $row) {
             $everything = $everything || (bool) $row->everything;
@@ -310,6 +377,12 @@ final class Purger
             foreach ((array) json_decode((string) $row->urls, true) as $url) {
                 if (is_string($url)) {
                     $urls[$url] = true;
+                }
+            }
+
+            foreach ((array) json_decode((string) ($row->prefixes ?? ''), true) as $prefix) {
+                if (is_string($prefix)) {
+                    $prefixes[$prefix] = true;
                 }
             }
         }
@@ -321,12 +394,17 @@ final class Purger
             $last[$zone] = ($this->now)();
             State::put(self::STATE_LAST, $last);
 
-            if ($everything || $urls === []) {
+            if ($everything || ($urls === [] && $prefixes === [])) {
                 $this->sendEverything($client, $zone);
                 $note = null;
                 $everything = true;
             } else {
-                $note = $this->sendUrls($client, $zone, array_keys($urls), $escalated);
+                $note = $urls !== [] ? $this->sendUrls($client, $zone, array_keys($urls), $escalated) : null;
+
+                if (!$escalated && $prefixes !== []) {
+                    $note = $this->sendPrefixes($client, $zone, array_keys($prefixes), $escalated);
+                }
+
                 $everything = $escalated;
             }
         } catch (ApiException $e) {
@@ -345,7 +423,27 @@ final class Purger
             return;
         }
 
-        $this->finish($rows, $everything, $note, array_keys($urls));
+        $this->finish($rows, $everything, $note, array_keys($urls), array_keys($prefixes));
+    }
+
+    /**
+     * @param list<string> $prefixes
+     * @return string|null a note for the journal when it escalated
+     * @throws ApiException a refusal or a rate limit (retried through the queue: escalating would hit the same limit)
+     */
+    private function sendPrefixes(Client $client, string $zone, array $prefixes, bool &$escalated): ?string
+    {
+        $chunks = array_chunk($prefixes, self::PREFIXES_PER_REQUEST);
+
+        if (count($chunks) > Config::purgePrefixRequests()) {
+            return $this->escalate($client, $zone, count($prefixes), Lang::get('purge_why_too_many_prefixes', ['count' => count($prefixes), 'max' => Config::purgePrefixRequests()]), $escalated);
+        }
+
+        foreach ($chunks as $chunk) {
+            $client->post('zones/' . $zone . '/purge_cache', ['prefixes' => $chunk]);
+        }
+
+        return null;
     }
 
     /**
@@ -431,8 +529,11 @@ final class Purger
         }
     }
 
-    /** @param list<string> $urls */
-    private function finish(array $rows, bool $everything, ?string $note, array $urls): void
+    /**
+     * @param list<string> $urls
+     * @param list<string> $prefixes
+     */
+    private function finish(array $rows, bool $everything, ?string $note, array $urls, array $prefixes = []): void
     {
         $at = ($this->now)();
 
@@ -456,11 +557,19 @@ final class Purger
             }
         }
 
+        $byHost = [];
+
         if (!$everything) {
             $hosts = [];
 
             foreach ($urls as $url) {
                 $hosts[ZoneMap::host($url)][] = $url;
+            }
+
+            foreach ($prefixes as $prefix) {
+                $host = strtok($prefix, '/');
+                $hosts[$host] ??= [];
+                $byHost[$host][] = $prefix;
             }
         }
 
@@ -468,6 +577,7 @@ final class Purger
             self::dispatch(self::EVENT_PURGED, [
                 'host' => (string) $host,
                 'urls' => $everything ? [] : $list,
+                'prefixes' => $everything ? [] : ($byHost[$host] ?? []),
                 'all' => $everything,
                 'reason' => implode(',', array_keys(array_filter($reasons, static fn ($v, $k) => $k !== '', ARRAY_FILTER_USE_BOTH))),
                 'at' => date(DATE_ATOM, $at),

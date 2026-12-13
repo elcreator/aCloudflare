@@ -69,6 +69,12 @@ return [
         // A file uploaded, saved, renamed, moved, copied, unzipped or deleted in either file manager, or
         // named by a plugin through the aCloudflare.FilesChanged event: its URL on every mapped host.
         'files' => true,
+        // A changed sCommerce product purges its categories by prefix: the category with every facet
+        // (/category/color=red/) and page (?page=2), which exact URLs cannot name. Free plans allow 5
+        // prefix requests a minute; one request takes 100 prefixes.
+        'prefixes' => true,
+        // Requests of 100 prefixes one purge may send before it purges everything instead.
+        'prefix_requests' => 3,
     ],
 
     'security' => [

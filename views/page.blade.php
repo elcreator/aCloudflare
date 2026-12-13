@@ -274,6 +274,11 @@
                                         @foreach ($job['urls'] as $url)<div><code>{{ $url }}</code></div>@endforeach
                                     </details>
                                 @endif
+                                @if (($job['prefix_count'] ?? 0) > 0)
+                                    <details><summary>{{ $t('page_prefix_count', ['count' => $job['prefix_count']]) }}</summary>
+                                        @foreach ($job['prefixes'] as $prefix)<div><code>{{ $prefix }}*</code></div>@endforeach
+                                    </details>
+                                @endif
                             </td>
                             <td><span class="acf-badge acf-{{ $job['status'] }}">{{ $job['status'] }}</span>@if ($job['attempts'] > 1) <span class="acf-muted">×{{ $job['attempts'] }}</span>@endif</td>
                             <td>

@@ -152,6 +152,18 @@ final class Config
     }
 
     /** Whether files the file managers or plugins change are purged by URL. */
+    /** Purge a changed product's categories by prefix (with every facet and page) instead of their exact URLs. */
+    public static function purgePrefixes(): bool
+    {
+        return (bool) static::get('purge.prefixes', true);
+    }
+
+    /** Requests of 100 prefixes one purge may send before it purges everything instead. */
+    public static function purgePrefixRequests(): int
+    {
+        return max(1, (int) static::get('purge.prefix_requests', 3));
+    }
+
     public static function purgeFiles(): bool
     {
         return (bool) static::get('purge.files', true);
