@@ -119,6 +119,16 @@ it('sCommerce: reads a flat payload with category models', function () {
         ->and(acfAllPrefixes($collector))->toBe(['https://example.com/shop/', 'https://example.com/shop/toys/']);
 });
 
+it('sCommerce: also purges the product\'s query variants when Evo caches per GET parameters', function () {
+    AcfTestCore::$config['cache_type'] = 2;
+    acfTable('s_products');
+    $collector = acfIntegration(SCommerce::class, true);
+
+    $this->events->dispatch('sCommerce.ProductStockChanged', [['url' => '/shop/toys/robot', 'category' => [11]]]);
+
+    expect(acfAllPrefixes($collector))->toContain('/shop/toys/robot', 'https://example.com/shop/toys/');
+});
+
 it('sCommerce: purges the categories by their exact URLs when purge.prefixes is off', function () {
     config(['cms.settings.aCloudflare.purge' => ['prefixes' => false]]);
     acfTable('s_products');

@@ -37,6 +37,18 @@ name those.
 
 The site root is never purged as a prefix (that would be everything): it goes as its exact URL.
 
+### Query string variants
+
+Cloudflare caches `?page=2`, `?sort=price` and any other query string as separate copies (only `utm_*` / `gclid`
+bypass the cache). A changed document therefore purges its page, its listings and the site-wide pages by prefix as
+well, catching every variant, when Evo's own cache works per query string: **Document caching type** = "based on
+Resource ID and $_GET parameters" (`cache_type` 2). With `cache_type` 1 only the exact URLs go. `purge.query_variants`
+overrides it (`true` / `false`, default `auto`), and `cloudflare:status` shows which applies.
+
+Cloudflare keys its cache on the query string either way, even with `cache_type` 1: a `[!snippet!]` (pagination,
+search) reads `$_GET` on every request, so one cached copy for every query string would serve the wrong page. The
+"ignore query string" cache key option is also not available on every plan.
+
 ## Files
 
 A file changed from the manager is purged right after the response, on every host of the mapped zones, since one web

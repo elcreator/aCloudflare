@@ -5,6 +5,7 @@ namespace Elcreator\aCloudflare\Console;
 use Elcreator\aCloudflare\Api\TokenCheck;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
@@ -49,6 +50,9 @@ class StatusCommand extends Command
 
         $queue = Dispatcher::status();
         $this->line('Queue: ' . ($queue['driver'] ?? '-') . ($queue['error'] ? ' - ' . $queue['error'] : ''));
+        $this->line('Query string variants of a changed page: ' . (Config::purgeQueryVariants() ? 'purged by prefix' : 'not purged (exact URLs)')
+            . ' (purge.query_variants ' . var_export(Config::get('purge.query_variants', 'auto'), true)
+            . (function_exists('evo') ? ', Evo cache_type ' . (string) evo()->getConfig('cache_type', '1') : '') . ')');
 
         $this->newLine();
         $rows = DB::table(Purger::TABLE)->orderByDesc('id')->limit(max(1, (int) $this->option('limit')))->get();

@@ -114,6 +114,41 @@ it('OnDocFormSave purges the document, its ancestors, the home page and sitemap.
         ->and(AcfTestCore::$deferred)->toHaveCount(1);
 });
 
+it('purges the query variants of the page and its listings by prefix when Evo caches per GET parameters', function () {
+    AcfTestCore::$config['cache_type'] = 2;
+    $collector = acfDocListener();
+
+    acfFire('OnBeforeDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    acfFire('OnDocFormSave', ['mode' => 'upd', 'id' => 3]);
+
+    $prefixes = [];
+    foreach ($collector->pending() as $request) {
+        foreach ($request['prefixes'] ?? [] as $url) {
+            $prefixes[] = '/' . ltrim(substr($url, strlen(ACF_DOC_SITE)), '/');
+        }
+    }
+    sort($prefixes);
+
+    // the home page goes as its exact URL when sent (a root prefix would be everything)
+    expect($prefixes)->toBe(['/', '/news/', '/news/article', '/sitemap.xml'])
+        ->and(acfPurged($collector))->toBe(['/', '/news/', '/news/article', '/sitemap.xml']);
+});
+
+it('purges exact URLs only when Evo caches one copy per page, unless query_variants says otherwise', function () {
+    AcfTestCore::$config['cache_type'] = 1;
+    $collector = acfDocListener();
+
+    acfFire('OnBeforeDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    acfFire('OnDocFormSave', ['mode' => 'upd', 'id' => 3]);
+
+    expect(array_filter(array_column($collector->pending(), 'prefixes')))->toBe([]);
+
+    config(['cms.settings.aCloudflare.purge' => ['window' => 0, 'query_variants' => true]]);
+    acfFire('OnDocPublished', ['docid' => 3]);
+
+    expect(array_filter(array_column($collector->pending(), 'prefixes')))->not->toBe([]);
+});
+
 it('OnDocFormSave with a new alias purges the old URL and every old descendant URL', function () {
     $collector = acfDocListener();
 

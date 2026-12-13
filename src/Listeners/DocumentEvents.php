@@ -165,7 +165,7 @@ final class DocumentEvents
             }
         }
 
-        $this->collector()->add($urls, 'doc_save', null, $id);
+        $this->purgePages($urls, 'doc_save', $id);
 
         if ($moved || $wasVisible !== $isVisible) {
             $this->pagesChanged();
@@ -186,7 +186,7 @@ final class DocumentEvents
         $urls = $url !== null ? [$url] : [];
         $urls = [...$urls, ...$this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent'])), ...$this->tree()->siteWide($url)];
 
-        $this->collector()->add($urls, 'doc_publish', null, $id);
+        $this->purgePages($urls, 'doc_publish', $id);
         $this->pagesChanged();
     }
 
@@ -207,7 +207,7 @@ final class DocumentEvents
         $urls = [...$urls, ...$this->tree()->urlsOf($this->tree()->ancestorsFrom((int) ($row['parent'] ?? 0)))];
         $urls[] = $this->tree()->siteWide($url)[1];
 
-        $this->collector()->add($urls, 'doc_delete', null, $id);
+        $this->purgePages($urls, 'doc_delete', $id);
         $this->pagesChanged();
     }
 
@@ -221,7 +221,7 @@ final class DocumentEvents
             return;
         }
 
-        $this->collector()->add($this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent'])), 'doc_duplicate', null, $id);
+        $this->purgePages($this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent'])), 'doc_duplicate', $id);
         $this->pagesChanged();
     }
 
@@ -277,8 +277,23 @@ final class DocumentEvents
             $urls = [...$urls, ...$current];
         }
 
-        $this->collector()->add($urls, 'doc_move', null, $id);
+        $this->purgePages($urls, 'doc_move', $id);
         $this->pagesChanged();
+    }
+
+    /**
+     * The URLs of a changed document, its listings and the site-wide pages; with query variants on
+     * ({@see Config::purgeQueryVariants()}) also by prefix, so `?page=2` of a listing goes too.
+     *
+     * @param list<string> $urls
+     */
+    private function purgePages(array $urls, string $reason, int $id): void
+    {
+        $this->collector()->add($urls, $reason, null, $id);
+
+        if (Config::purgeQueryVariants()) {
+            $this->collector()->prefix($urls, $reason);
+        }
     }
 
     /** A page appeared, went or moved: a rule that lists the cached pages must follow. */

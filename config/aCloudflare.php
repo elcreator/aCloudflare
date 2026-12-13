@@ -73,6 +73,10 @@ return [
         // (/category/color=red/) and page (?page=2), which exact URLs cannot name. Free plans allow 5
         // prefix requests a minute; one request takes 100 prefixes.
         'prefixes' => true,
+        // A changed document also purges every query string variant of its page and listings (?page=2,
+        // ?sort=...) by prefix. auto: when Evo caches pages per GET parameters (cache_type 2); true; false.
+        // Cloudflare keys its cache on the query string either way: a [!snippet!] may read $_GET.
+        'query_variants' => 'auto',
         // Requests of 100 prefixes one purge may send before it purges everything instead.
         'prefix_requests' => 3,
     ],

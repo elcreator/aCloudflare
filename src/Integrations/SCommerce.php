@@ -78,9 +78,10 @@ final class SCommerce extends Integration
 
         $urls[] = $this->tree()->siteWide(null)[0];
 
-        // The categories with every facet (/category/color=red/) and page (?page=2) of them.
+        // The categories with every facet (/category/color=red/) and page (?page=2) of them; the
+        // product's own query variants when the site caches pages per GET parameters.
         if (Config::purgePrefixes()) {
-            $this->collector()->prefix($listingUrls, 'scommerce');
+            $this->collector()->prefix([...$listingUrls, ...(Config::purgeQueryVariants() ? $urls : [])], 'scommerce');
         } else {
             $urls = [...$urls, ...$listingUrls];
         }

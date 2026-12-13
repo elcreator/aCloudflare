@@ -158,6 +158,26 @@ final class Config
         return (bool) static::get('purge.prefixes', true);
     }
 
+    /**
+     * Purge a changed page with every query string variant of it (by prefix). `auto` follows the
+     * CMS: Evo's `cache_type` 2 caches a page per set of GET parameters, so the site serves pages
+     * that differ by query string; 1 caches one copy per page.
+     */
+    public static function purgeQueryVariants(): bool
+    {
+        $mode = static::get('purge.query_variants', 'auto');
+
+        if (is_bool($mode) || in_array($mode, [0, 1, '0', '1'], true)) {
+            return (bool) $mode;
+        }
+
+        try {
+            return function_exists('evo') && (int) evo()->getConfig('cache_type', 1) === 2;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** Requests of 100 prefixes one purge may send before it purges everything instead. */
     public static function purgePrefixRequests(): int
     {
