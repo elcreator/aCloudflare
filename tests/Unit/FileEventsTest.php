@@ -132,6 +132,43 @@ it('purges a deleted file and a deleted link by their names', function () {
     expect(acfFileUrls($collector))->toBe(acfOnHosts('/assets/files/a.css', '/assets/files/shared'));
 });
 
+it('takes the folder the before-event listed when an older core names it false afterwards', function () {
+    $collector = acfFileListener($this->root);
+
+    acfFileFire('OnBeforeFileBrowserDelete', ['element' => 'dir', 'filepath' => $this->root . '/assets/files/docs']);
+    acfFileRemoveTree($this->root . '/assets/files/docs');
+    acfFileFire('OnFileBrowserDelete', ['element' => 'dir', 'filepath' => false]);
+
+    expect(acfFileUrls($collector))->toBe(acfOnHosts('/assets/files/docs/deep/notes.txt', '/assets/files/docs/guide.pdf'))
+        ->and(array_filter($collector->pending(), static fn ($r) => !empty($r['everything'])))->toBe([]);
+});
+
+it('purges nothing it never listed, rather than everything', function () {
+    $collector = acfFileListener($this->root);
+
+    acfFileFire('OnFileBrowserDelete', ['element' => 'dir', 'filepath' => $this->root . '/assets/files/gone']);
+    acfFileFire('OnFileBrowserRename', ['element' => 'dir', 'filepath' => false, 'newname' => 'other']);
+
+    expect($collector->pending())->toBe([]);
+});
+
+it('maps paths under a symlinked site root, as configured or as resolved', function () {
+    $link = dirname($this->root) . '/current';
+    if (!@symlink($this->root, $link)) {
+        $this->markTestSkipped('symlinks cannot be created here');
+    }
+    $zones = new ZoneMap(acfTempDir() . '/zones.php', [['key' => 'example.com', 'hosts' => ['example.com']]]);
+    $zones->save([], str_repeat('a', 32));
+    $collector = new PurgeCollector();
+    (new FileEvents($zones, $collector, new UrlBuilder('https://example.com/'), $link . '/'))
+        ->register(Illuminate\Container\Container::getInstance()->make('events'));
+
+    acfFileFire('OnFileBrowserSave', ['filepath' => $link . '/assets/files', 'filename' => 'a.css']);
+    acfFileFire('OnFileBrowserSave', ['filepath' => $this->root . '/assets/files', 'filename' => 'logo.png']);
+
+    expect(acfFileUrls($collector))->toBe(['https://example.com/assets/files/a.css', 'https://example.com/assets/files/logo.png']);
+});
+
 it('purges the files of a renamed folder under both names', function () {
     $collector = acfFileListener($this->root);
     $params = ['element' => 'dir', 'filepath' => $this->root . '/assets/files/docs', 'newname' => 'manuals'];
@@ -197,12 +234,16 @@ it('encodes names, keeps a subfolder site prefix and skips files outside the sit
     acfFileFire('OnFileBrowserUpload', ['filepath' => $this->root . '/assets/files', 'filename' => 'файл#2.txt']);
     acfFileFire('OnFileBrowserUpload', ['filepath' => dirname($this->root), 'filename' => 'outside.txt']);
 
-    // as a browser requests them: KCFinder names a second upload logo(1).png, sent unescaped
+    // as a browser requests them (KCFinder names a second upload logo(1).png, sent unescaped), and
+    // fully escaped where that differs
     expect(acfFileUrls($collector))->toBe(acfOnHosts(
         '/shop/assets/files/%D1%84%D0%B0%D0%B9%D0%BB%232.txt',
+        '/shop/assets/files/logo%281%29%2Bv2%21.png',
         '/shop/assets/files/logo(1)+v2!.png',
         '/shop/assets/files/price%20list.pdf',
-    ));
+    ))->and(array_column(AcfTestCore::$events, 2))->toContain(
+        '1 changed file(s) outside the site root have no URL to purge, e.g. ' . dirname($this->root) . '/outside.txt.'
+    );
 });
 
 it('moves a loopback host onto purge.site_url, as document URLs are', function () {

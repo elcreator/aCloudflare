@@ -26,6 +26,7 @@ return [
     'purge_local_urls' => 'Skipped :count purge URL(s) on a local host (e.g. :url): set purge.site_url or pass a host.',
     'purge_local_site_url' => 'aCloudflare builds purge URLs on :url in this console process. Set purge.site_url in core/custom/config/cms/settings/aCloudflare.php so purges reach the real site.',
     'purge_files_everything' => 'More than :limit changed files at once: Purge Everything for the mapped zones instead of each file.',
+    'purge_files_outside' => ':count changed file(s) outside the site root have no URL to purge, e.g. :path.',
     'purge_escalated' => 'Purge of :count URL(s) in zone :zone escalated to Purge Everything: :why.',
     'purge_escalated_note' => 'Escalated to Purge Everything: :why',
     'purge_why_rate_limited' => 'Cloudflare rate limit reached',

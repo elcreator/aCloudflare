@@ -26,13 +26,22 @@ root serves them all:
 - uploaded, saved, created, renamed, moved, copied, unzipped or deleted in either file manager;
 - for a folder, file by file.
 
-Both managers fire the same `OnFileBrowser*` events from Evolution CMS 3.5.x / 3.6.x onwards. Older cores fire them from
-the media browser only, plus `OnFileManagerUpload` for an upload in the Files module.
+Which changes the core reports:
+
+- **Evolution CMS 3.5.x / 3.6.x:** both managers fire the same `OnFileBrowser*` events for upload, rename, move, copy
+  and delete.
+- **Save, new file and unzip:** these events come with core PR evolution-cms/evolution#2726 (3.6.x).
+- **Older cores:** the events come from the media browser only, plus `OnFileManagerUpload` for an upload in the Files
+  module. A folder deleted or renamed in the media browser is still purged file by file there: it is listed in the
+  before-event.
+
+Each file is purged under its URL as a browser requests it (`logo(1).png`). Where full escaping spells it differently,
+that spelling is purged too.
 
 - **New names are purged too:** Cloudflare keeps a 404 for a few minutes.
 - **Image variants need no separate purge:** purging the original's URL clears its `/cdn-cgi/image/...` variants.
-- **Too many files:** when a change touches more files than one purge sends (`purge.batch_size` × `purge.max_batches`),
-  the mapped zones are purged whole.
+- **Too many files:** when a change needs more URLs than one purge sends (`purge.batch_size` × `purge.max_batches`,
+  counting every host and spelling), the mapped zones are purged whole.
 - **Turning it off:** set `purge.files` to `false`.
 
 A plugin that writes files tells aCloudflare with the string event `aCloudflare.FilesChanged`. Paths can be files or
@@ -44,6 +53,11 @@ app('events')->dispatch('aCloudflare.FilesChanged', [['paths' => ['assets/css/si
 
 A URL with a query string (`site.css?v=3`) is cached separately, and only its exact URL can be purged. Versioned asset
 URLs therefore need no purge at all.
+
+A purge does not reach a browser that already cached the file under the static rule's browser TTL (`rules.static`).
+
+Files changed outside the CMS (SFTP, a deploy, an agent on the server) fire no event. Purge them with
+`php artisan cloudflare:purge --url=/assets/css/site.css`, or with the event above.
 
 ## HTML cache rule
 

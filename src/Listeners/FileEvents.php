@@ -37,7 +37,11 @@ final class FileEvents
 
     private ?bool $configured = null;
 
-    private ?string $root = null;
+    /** @var list<string>|null the site root as configured and as resolved (a symlinked deploy differs) */
+    private ?array $roots = null;
+
+    /** The folder the last before-event listed: an older core names it `false` in the after-event. */
+    private ?string $lastFolder = null;
 
     public function __construct(
         private ?ZoneMap $zones = null,
@@ -88,8 +92,11 @@ final class FileEvents
     public function deleted(array $params): void
     {
         if (($params['element'] ?? '') === 'dir') {
-            $folder = (string) ($params['filepath'] ?? '');
-            $this->purgeFolder($folder, $this->recalled($folder));
+            $listed = $this->recalled($params['filepath'] ?? '');
+
+            if ($listed !== null) {
+                $this->purgeFolder($listed[0], $listed[1]);
+            }
 
             return;
         }
@@ -103,10 +110,13 @@ final class FileEvents
         $newName = (string) ($params['newname'] ?? '');
 
         if (($params['element'] ?? '') === 'dir') {
-            $folder = (string) ($params['filepath'] ?? '');
-            $files = $this->recalled($folder);
-            $this->purgeFolder($folder, $files);
-            $this->purgeFolder($this->join(dirname($folder), $newName), $files);
+            $listed = $this->recalled($params['filepath'] ?? '');
+
+            if ($listed !== null) {
+                [$folder, $files] = $listed;
+                $this->purgeFolder($folder, $files);
+                $this->purgeFolder($this->join(dirname($folder), $newName), $files);
+            }
 
             return;
         }
@@ -127,7 +137,7 @@ final class FileEvents
         $new = $this->join($params['newpath'] ?? '', $params['filename'] ?? '');
 
         if (array_key_exists($this->key($old), $this->before)) {
-            $files = $this->recalled($old);
+            [, $files] = $this->recalled($old);
             $this->purgeFolder($old, $files);
             $this->purgeFolder($new, $files);
 
@@ -184,7 +194,6 @@ final class FileEvents
      */
     public function urlsFor(array $files): array
     {
-        $root = $this->root();
         $site = $this->urls()->siteUrl();
         $scheme = (string) (parse_url($site, PHP_URL_SCHEME) ?: 'https');
         $prefix = '/' . trim((string) parse_url($site, PHP_URL_PATH), '/');
@@ -192,24 +201,37 @@ final class FileEvents
         $hosts = $this->hosts();
         $urls = [];
 
-        foreach ($files as $file) {
-            $path = $this->normal($file);
+        $outside = [];
 
-            if ($root === '' || !str_starts_with($path, $root . '/')) {
+        foreach ($files as $file) {
+            $relative = $this->relative($file);
+
+            if ($relative === null) {
+                $outside[] = $file;
                 continue;
             }
 
-            $relative = substr($path, strlen($root) + 1);
-            $encoded = implode('/', array_map(self::encode(...), explode('/', $relative)));
+            $segments = explode('/', $relative);
+            // as a browser sends it, and fully escaped in case a client escaped more
+            $spellings = array_unique([
+                implode('/', array_map(self::encode(...), $segments)),
+                implode('/', array_map('rawurlencode', $segments)),
+            ]);
 
             foreach ($hosts as $host) {
-                // a loopback host (a console run, the demo) goes onto `purge.site_url`, as document URLs do
-                $url = $this->urls()->absolute($scheme . '://' . $host . $prefix . $encoded);
+                foreach ($spellings as $encoded) {
+                    // a loopback host (a console run, the demo) goes onto `purge.site_url`, as document URLs do
+                    $url = $this->urls()->absolute($scheme . '://' . $host . $prefix . $encoded);
 
-                if ($url !== null) {
-                    $urls[$url] = true;
+                    if ($url !== null) {
+                        $urls[$url] = true;
+                    }
                 }
             }
+        }
+
+        if ($outside !== []) {
+            $this->log(Lang::get('purge_files_outside', ['count' => count($outside), 'path' => $outside[0]]));
         }
 
         return array_keys($urls);
@@ -230,18 +252,29 @@ final class FileEvents
     private function rememberFolder(string $folder): void
     {
         if ($folder !== '' && is_dir($folder)) {
-            $this->before[$this->key($folder)] = $this->listFiles($folder);
+            $this->lastFolder = $this->key($folder);
+            $this->before[$this->lastFolder] = $this->listFiles($folder);
         }
     }
 
-    /** @return list<string>|null what was listed before the change, or null when too many (or never listed) */
-    private function recalled(string $folder): ?array
+    /**
+     * The folder and what its before-event listed (null: too many to list), or null when nothing was
+     * listed for it. A folder named `false` or '' is the one listed last.
+     *
+     * @return array{0: string, 1: list<string>|null}|null
+     */
+    private function recalled(mixed $folder): ?array
     {
-        $key = $this->key($folder);
-        $files = $this->before[$key] ?? null;
+        $key = is_string($folder) && $folder !== '' ? $this->key($folder) : (string) $this->lastFolder;
+
+        if ($key === '' || !array_key_exists($key, $this->before)) {
+            return null;
+        }
+
+        $files = $this->before[$key];
         unset($this->before[$key]);
 
-        return $files;
+        return [$key, $files];
     }
 
     /**
@@ -276,7 +309,7 @@ final class FileEvents
         return $files;
     }
 
-    /** @param list<string>|null $files below `$folder`; null: unknown, so the zones go whole */
+    /** @param list<string>|null $files below `$folder`; null: too many to list, so the zones go whole */
     private function purgeFolder(string $folder, ?array $files): void
     {
         if ($files === null) {
@@ -334,29 +367,46 @@ final class FileEvents
         return array_keys($hosts);
     }
 
-    private function root(): string
+    /** @return list<string> */
+    private function roots(): array
     {
-        if ($this->root === null) {
+        if ($this->roots === null) {
             $base = $this->base ?? (defined('EVO_BASE_PATH') ? (string) constant('EVO_BASE_PATH') : '');
             $real = $base !== '' ? realpath($base) : false;
-            $this->root = rtrim($this->normal($real !== false ? $real : $base), '/');
+            $this->roots = array_values(array_unique(array_filter([
+                rtrim($this->normal($base), '/'),
+                $real !== false ? rtrim($this->normal($real), '/') : '',
+            ])));
         }
 
-        return $this->root;
+        return $this->roots;
+    }
+
+    /** A path below the site root, in either spelling of the root; null outside it. */
+    private function relative(string $path): ?string
+    {
+        $path = $this->normal($path);
+
+        foreach ($this->roots() as $root) {
+            if (str_starts_with($path, $root . '/')) {
+                return substr($path, strlen($root) + 1);
+            }
+        }
+
+        return null;
     }
 
     private function absolutePath(string $path): string
     {
         $path = $this->normal(trim($path));
-        $root = $this->root();
 
         // `/assets/x.css` means the site's, unless such a path exists on its own
-        if ($path === '' || str_starts_with($path, $root . '/') || preg_match('#^[a-z]:/#i', $path)
+        if ($path === '' || $this->relative($path) !== null || preg_match('#^[a-z]:/#i', $path)
             || (str_starts_with($path, '/') && file_exists($path))) {
             return $path;
         }
 
-        return $root . '/' . ltrim($path, '/');
+        return ($this->roots()[0] ?? '') . '/' . ltrim($path, '/');
     }
 
     private function join(mixed $folder, mixed $name): string
