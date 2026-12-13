@@ -66,6 +66,9 @@ return [
         // A chunk, template, snippet, plugin, TV or module save may change every page.
         // purge: Purge Everything at once. ask: record it for the manager to confirm. off: nothing.
         'layout_change' => 'purge',
+        // A file uploaded, saved, renamed, moved, copied, unzipped or deleted in either file manager, or
+        // named by a plugin through the aCloudflare.FilesChanged event: its URL on every mapped host.
+        'files' => true,
     ],
 
     'security' => [

@@ -18,6 +18,33 @@ Other packages can add URLs to every purge by listening to the string event `aCl
 (`{reason, document_id?, urls}`; return more URLs), and learn about finished purges from `aCloudflare.Purged`
 (`{host, urls, all, reason, at}`).
 
+## Files
+
+A file changed from the manager is purged right after the response, on every host of the mapped zones, since one web
+root serves them all:
+
+- uploaded, saved, created, renamed, moved, copied, unzipped or deleted in either file manager;
+- for a folder, file by file.
+
+Both managers fire the same `OnFileBrowser*` events from Evolution CMS 3.5.x / 3.6.x onwards. Older cores fire them from
+the media browser only, plus `OnFileManagerUpload` for an upload in the Files module.
+
+- **New names are purged too:** Cloudflare keeps a 404 for a few minutes.
+- **Image variants need no separate purge:** purging the original's URL clears its `/cdn-cgi/image/...` variants.
+- **Too many files:** when a change touches more files than one purge sends (`purge.batch_size` × `purge.max_batches`),
+  the mapped zones are purged whole.
+- **Turning it off:** set `purge.files` to `false`.
+
+A plugin that writes files tells aCloudflare with the string event `aCloudflare.FilesChanged`. Paths can be files or
+folders, absolute or below the site root:
+
+```php
+app('events')->dispatch('aCloudflare.FilesChanged', [['paths' => ['assets/css/site.css', 'assets/images/gallery']]]);
+```
+
+A URL with a query string (`site.css?v=3`) is cached separately, and only its exact URL can be purged. Versioned asset
+URLs therefore need no purge at all.
+
 ## HTML cache rule
 
 Cloudflare does not cache HTML by default. aCloudflare adds a cache rule (Rulesets API, phase

@@ -33,6 +33,7 @@ src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudf
 src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder,
                              DocumentTree (site_content parents/children + makeUrl)
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
+src/Listeners/FileEvents     OnFileBrowser* / OnFileManagerUpload / aCloudflare.FilesChanged -> file URLs on every mapped host
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
 src/Rules/                   BypassRegistry (exclusions from every source), Languages (sLang prefixes: page paths under every front language), Adapters (soft package table),
                              CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`),

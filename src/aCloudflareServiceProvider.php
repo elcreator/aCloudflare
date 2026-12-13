@@ -20,6 +20,7 @@ use Elcreator\aCloudflare\Images\CfImage;
 use Elcreator\aCloudflare\Images\ImageHooks;
 use Elcreator\aCloudflare\Integrations\Integrations;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
+use Elcreator\aCloudflare\Listeners\FileEvents;
 use Elcreator\aCloudflare\Mcp\Registration;
 use Elcreator\aCloudflare\Purge\PurgeCollector;
 use Elcreator\aCloudflare\Purge\Purger;
@@ -63,6 +64,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         Jobs::register(RedirectSync::JOB, RedirectSyncJob::class);
         $this->app->singleton(PurgeCollector::class);
         $this->app->singleton(DocumentEvents::class, static fn () => new DocumentEvents());
+        $this->app->singleton(FileEvents::class, static fn () => new FileEvents());
 
         $this->trustCloudflareProxies();
         $this->bindEdge();
@@ -226,6 +228,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         }
 
         $this->app->make(DocumentEvents::class)->register($events);
+        $this->app->make(FileEvents::class)->register($events);
         Integrations::register($events);
         (new ThreatListener())->register($events);
         (new Widget())->register($events);

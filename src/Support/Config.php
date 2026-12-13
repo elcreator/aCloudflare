@@ -151,6 +151,12 @@ final class Config
         return max(1, (int) static::get('purge.max_attempts', 5));
     }
 
+    /** Whether files the file managers or plugins change are purged by URL. */
+    public static function purgeFiles(): bool
+    {
+        return (bool) static::get('purge.files', true);
+    }
+
     /** What a chunk/template/snippet/plugin/TV/module save does: purge (everything), ask (record for the manager), off. */
     public static function layoutChange(): string
     {
