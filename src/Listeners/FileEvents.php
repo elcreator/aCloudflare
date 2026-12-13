@@ -203,7 +203,12 @@ final class FileEvents
             $encoded = implode('/', array_map('rawurlencode', explode('/', $relative)));
 
             foreach ($hosts as $host) {
-                $urls[$scheme . '://' . $host . $prefix . $encoded] = true;
+                // a loopback host (a console run, the demo) goes onto `purge.site_url`, as document URLs do
+                $url = $this->urls()->absolute($scheme . '://' . $host . $prefix . $encoded);
+
+                if ($url !== null) {
+                    $urls[$url] = true;
+                }
             }
         }
 

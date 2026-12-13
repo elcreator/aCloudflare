@@ -29,9 +29,9 @@ function acfFileRemoveTree(string $dir): void
     rmdir($dir);
 }
 
-function acfFileListener(string $root, string $siteUrl = 'https://example.com/', bool $configured = true): PurgeCollector
+function acfFileListener(string $root, string $siteUrl = 'https://example.com/', bool $configured = true, array $hosts = ['example.com', 'www.example.com']): PurgeCollector
 {
-    $zones = new ZoneMap(acfTempDir() . '/zones.php', [['key' => 'example.com', 'hosts' => ['example.com', 'www.example.com']]]);
+    $zones = new ZoneMap(acfTempDir() . '/zones.php', [['key' => 'example.com', 'hosts' => $hosts]]);
     $zones->save([], $configured ? str_repeat('a', 32) : '');
     $collector = new PurgeCollector();
     (new FileEvents($zones, $collector, new UrlBuilder($siteUrl), $root))
@@ -196,6 +196,15 @@ it('encodes names, keeps a subfolder site prefix and skips files outside the sit
     acfFileFire('OnFileBrowserUpload', ['filepath' => dirname($this->root), 'filename' => 'outside.txt']);
 
     expect(acfFileUrls($collector))->toBe(acfOnHosts('/shop/assets/files/price%20list.pdf'));
+});
+
+it('moves a loopback host onto purge.site_url, as document URLs are', function () {
+    config(['cms.settings.aCloudflare.purge' => ['window' => 0, 'site_url' => 'https://example.com/']]);
+    $collector = acfFileListener($this->root, 'http://localhost/', hosts: ['localhost']);
+
+    acfFileFire('OnFileBrowserSave', ['filepath' => $this->root . '/assets/files', 'filename' => 'a.css']);
+
+    expect(acfFileUrls($collector))->toBe(['https://example.com/assets/files/a.css']);
 });
 
 it('purges everything when more files changed than a purge sends', function () {
