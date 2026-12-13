@@ -113,6 +113,30 @@ final class Languages
         return array_keys($out);
     }
 
+    /** The site's home path (the default language's, without a prefix). */
+    public function home(): string
+    {
+        return $this->base;
+    }
+
+    /**
+     * The home path of every prefixed language (`variants()` keeps a language's home as given).
+     *
+     * @return list<string>
+     */
+    public function homes(): array
+    {
+        $out = [];
+
+        foreach ($this->segments as $locale => $segment) {
+            if ($this->prefixed($locale)) {
+                $out[] = $this->base . $segment . '/';
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
     /** The path without its leading language segment, when it has one sLang would route. */
     private function strip(string $rest): string
     {

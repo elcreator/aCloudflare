@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 
 #[Name('cloudflare.rules.sync')]
-#[Description('The Cloudflare cache rule that lets the edge cache the site\'s HTML pages. Without `apply` it only previews: per zone the rule expression, which requests are excluded and why (manager, sessions, package endpoints, non-HTML documents, the site owner\'s own list), and whether the live rule is current. With `apply: true` it creates or updates that rule in every mapped zone (or `zone`); only the rule this package made is ever changed, rules made by people are left alone.')]
+#[Description('The Cloudflare cache rule that lets the edge cache the site\'s HTML pages. Without `apply` it only previews: per zone the rule expression, its shape (`deny`: lists what is not cached; `allow`: lists the cached pages, whichever is shorter), which requests are not cached and why (manager, sessions, package endpoints, the site owner\'s own list), pages Evo does not cache that the edge still caches (`suggested`), and whether the live rule is current. With `apply: true` it creates or updates that rule in every mapped zone (or `zone`); only the rule this package made is ever changed, rules made by people are left alone.')]
 class RulesSyncTool extends CloudflareTool implements WritesSite
 {
     protected function run(array $args): array

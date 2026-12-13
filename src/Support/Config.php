@@ -249,7 +249,7 @@ final class Config
         return (bool) static::get('rules.bypass_marketing', true);
     }
 
-    /** Bypass documents that are not text/html or have cacheable=0. */
+    /** Suggest excluding documents that are not text/html or have cacheable=0. */
     public static function rulesDocuments(): bool
     {
         return (bool) static::get('rules.documents', true);
@@ -258,6 +258,24 @@ final class Config
     public static function rulesDocumentsLimit(): int
     {
         return max(0, (int) static::get('rules.documents_limit', 200));
+    }
+
+    /** `auto`, `deny` or `allow` (see Rules\PathPlan). */
+    public static function rulesPathMode(): string
+    {
+        $mode = strtolower(trim((string) static::get('rules.path_mode', 'auto')));
+
+        return in_array($mode, ['auto', 'deny', 'allow'], true) ? $mode : 'auto';
+    }
+
+    public static function rulesPagesLimit(): int
+    {
+        return max(0, (int) static::get('rules.pages_limit', 1500));
+    }
+
+    public static function rulesMaxExpression(): int
+    {
+        return max(256, (int) static::get('rules.max_expression', 4096));
     }
 
     /** @return array{enabled: bool, edge_ttl: int, browser_ttl: int, extensions: list<string>} */

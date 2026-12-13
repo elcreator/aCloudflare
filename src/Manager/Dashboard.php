@@ -19,6 +19,7 @@ use Elcreator\aCloudflare\Redirects\RedirectList;
 use Elcreator\aCloudflare\Redirects\RedirectSync;
 use Elcreator\aCloudflare\Redirects\NotFoundSuggestions;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
+use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Security\Panic;
 use Elcreator\aCloudflare\Security\Toggles;
@@ -361,8 +362,14 @@ final class Dashboard
 
         try {
             $plans = $sync->preview();
+            $suggestions = $sync->registry()->suggestions();
         } catch (\Throwable) {
             $plans = [];
+            $suggestions = [];
+        }
+
+        foreach (self::scanned() as $item) {
+            $suggestions[] = $item;
         }
 
         foreach ($plans as $plan) {
@@ -372,12 +379,16 @@ final class Dashboard
                 'hosts' => $plan['hosts'],
                 'expression' => $plan['expression'],
                 'length' => $plan['length'],
+                'max_length' => $plan['max_length'],
+                'too_long' => $plan['too_long'],
+                'mode' => $plan['mode'],
+                'alternative' => $plan['alternative'],
                 'rules' => $plan['rules'],
                 'sources' => $plan['sources'],
                 'active' => is_array($applied) && ($applied['active'] ?? false) === true,
                 'applied_at' => is_array($applied) ? ($applied['applied_at'] ?? null) : null,
                 'current' => is_array($applied) && ($applied['hash'] ?? null) === $plan['hash'],
-            ];
+            ] + self::ruleParts($plan, $suggestions);
         }
 
         return [
@@ -387,6 +398,103 @@ final class Dashboard
             'marketing' => Config::rulesBypassMarketing(),
             'static' => Config::rulesStatic()['enabled'],
         ];
+    }
+
+    /**
+     * The rule as two lists a person can act on: what Cloudflare caches and what it does not, one
+     * row per part. `op` is what the row's button does (`cache` / `exclude`); `in_rule` says
+     * whether the click takes a part out of the expression (X) or adds one (+).
+     *
+     * @param array<string, mixed> $plan
+     * @param list<array{path: string, id?: int, title?: string, reason: string}> $suggestions
+     * @return array{cached: list<array<string, mixed>>, not_cached: list<array<string, mixed>>, suggested: list<array<string, mixed>>, removed: list<array<string, mixed>>}
+     */
+    public static function ruleParts(array $plan, array $suggestions): array
+    {
+        $listing = $plan['mode'] === PathPlan::ALLOW;
+        $origin = [];
+
+        foreach ($plan['sources'] as $name => $entries) {
+            foreach (BypassRegistry::KINDS as $kind) {
+                foreach ($entries[$kind] ?? [] as $value) {
+                    $origin[$kind][$value][] = (string) $name;
+                }
+            }
+        }
+
+        $row = static fn (string $kind, string $value, string $op, bool $inRule, array $extra = []) => [
+            'kind' => $kind,
+            'value' => $value,
+            'op' => $op,
+            'in_rule' => $inRule,
+            'sources' => $origin[$kind][$value] ?? [],
+        ] + $extra;
+
+        $notCached = [];
+
+        foreach (BypassRegistry::KINDS as $kind) {
+            foreach ($plan['bypass'][$kind] as $value) {
+                // A listing rule names no excluded path: those only keep pages off the list.
+                $notCached[] = $row($kind, $value, 'cache', $kind !== 'paths' || !$listing);
+            }
+        }
+
+        $cached = [];
+
+        // Kept paths that were excluded already show as removed parts.
+        foreach ($listing ? ($plan['allow'] ?? []) : array_diff($plan['keep'], $plan['removed']['paths']) as $path) {
+            $cached[] = $row('paths', $path, 'exclude', true, ['kept' => in_array($path, $plan['keep'], true)]);
+        }
+
+        $removed = [];
+
+        foreach (BypassRegistry::KINDS as $kind) {
+            foreach ($plan['removed'][$kind] as $value) {
+                $removed[] = $row($kind, $value, 'exclude', $kind !== 'paths' || !$listing);
+            }
+        }
+
+        $suggested = [];
+        $seen = [];
+
+        foreach ($suggestions as $item) {
+            $path = $item['path'];
+
+            if (isset($seen[$path])) {
+                continue;
+            }
+
+            $seen[$path] = true;
+            $status = PathPlan::status($plan, $path);
+
+            if ($status['cached']) {
+                $suggested[] = $row('paths', $path, 'exclude', $listing, ['title' => $item['title'] ?? '', 'id' => $item['id'] ?? 0, 'reason' => $item['reason']]);
+            }
+        }
+
+        return ['cached' => $cached, 'not_cached' => $notCached, 'suggested' => $suggested, 'removed' => $removed];
+    }
+
+    /**
+     * Documents the last template scan found unsafe to edge-cache, as suggestions.
+     *
+     * @return list<array{path: string, id: int, title: string, reason: string}>
+     */
+    private static function scanned(): array
+    {
+        $scan = State::get(self::TEMPLATE_SCAN);
+        $out = [];
+
+        foreach (is_array($scan['documents'] ?? null) ? $scan['documents'] : [] as $document) {
+            $url = is_array($document) ? ($document['url'] ?? null) : null;
+            $path = is_string($url) ? BypassRegistry::normalize('paths', (string) parse_url($url, PHP_URL_PATH)) : null;
+
+            if ($path !== null) {
+                $out[] = ['path' => $path, 'id' => (int) ($document['id'] ?? 0), 'title' => (string) ($document['title'] ?? ''), 'reason' => 'doctor'];
+            }
+        }
+
+        return $out;
     }
 
     /**

@@ -356,3 +356,44 @@ it('is registered by the provider on boot', function () {
         ->and($events->hasListeners('evolution.OnCacheUpdate'))->toBeFalse()
         ->and($events->hasListeners('evolution.OnEmptyTrash'))->toBeFalse();
 });
+
+it('in a console process holds the purge of a save until the CMS has cleared its page cache', function () {
+    $this->app->console = true;
+    $collector = acfDocListener();
+
+    acfFire('OnBeforeDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    acfFire('OnDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    $held = acfPurged($collector);
+
+    acfFire('OnCacheCleared', ['types' => [3], 'all_pages' => false, 'ids' => [3]]);
+
+    expect($held)->toBe(['/', '/news/', '/news/article', '/sitemap.xml'])
+        ->and(AcfTestCore::$deferred)->toBe([])
+        ->and($collector->pending())->toBe([]);
+});
+
+it('in a console process sends a held purge when the command ends, on a core without OnCacheCleared', function () {
+    $this->app->console = true;
+    $collector = acfDocListener();
+
+    acfFire('OnDocPublished', ['docid' => 5]);
+    $held = $collector->pending();
+    $this->app->make('events')->dispatch(new CommandFinished('evo:import', new ArrayInput([]), new NullOutput(), 0));
+
+    expect($held)->not->toBe([])
+        ->and($collector->pending())->toBe([]);
+});
+
+it('queues a rule re-sync when a page appears or goes and the live rule lists the cached pages', function () {
+    State::put(\Elcreator\aCloudflare\Rules\RuleSync::STATE, ['zones' => [str_repeat('a', 32) => ['active' => true, 'mode' => 'allow']]]);
+    acfDocListener();
+
+    acfFire('OnBeforeDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    acfFire('OnDocFormSave', ['mode' => 'upd', 'id' => 3]);
+    $edited = Capsule::table('system_cli_tasks')->count();
+
+    acfFire('OnDocUnPublished', ['docid' => 5]);
+
+    expect($edited)->toBe(0)
+        ->and(Capsule::table('system_cli_tasks')->count())->toBe(1);
+});

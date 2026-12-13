@@ -10,8 +10,10 @@ use Illuminate\Container\Container;
  *
  * A container singleton: listeners call `add()` / `all()` as often as they like; the URLs are
  * deduplicated and handed to {@see Purger} in one go through `evo()->deferAfterResponse()`, so a
- * front-end or manager request never waits on Cloudflare. In a console process there is no
- * response to wait for, so each call is sent at once (the merge window still batches an import).
+ * front-end or manager request never waits on Cloudflare (and the CMS has cleared its own page
+ * cache by then, so the edge refetches the new page). In a console process there is no response:
+ * the purge waits for the CMS to clear its cache (`OnCacheCleared`, {@see release()}), the end of
+ * the command or the process, whichever comes first. A manual purge is sent at once.
  *
  * Nothing here touches the zone map, the database or the API: that all happens in the flush.
  */
@@ -63,7 +65,7 @@ final class PurgeCollector
             $this->groups[$key]['urls'][$url] = true;
         }
 
-        $this->schedule();
+        $this->schedule($reason === 'manual');
     }
 
     /** Purge Everything for the zone of `$host`, or for every mapped zone. */
@@ -72,7 +74,15 @@ final class PurgeCollector
         $host = $host !== null && trim($host) !== '' ? trim($host) : null;
         $this->everything[$host ?? '*'] = ['reason' => $reason, 'host' => $host];
 
-        $this->schedule();
+        $this->schedule($reason === 'manual');
+    }
+
+    /** The CMS cleared its page cache or a console command ended: send what a console process holds. */
+    public function release(): void
+    {
+        if (UrlBuilder::inConsole() && ($this->groups !== [] || $this->everything !== [])) {
+            $this->safeFlush();
+        }
     }
 
     /**
@@ -116,23 +126,19 @@ final class PurgeCollector
         return $this->purger->purge($requests);
     }
 
-    private function schedule(): void
+    private function schedule(bool $now = false): void
     {
-        // Never let a purge break what asked for it (a save in cron, an import).
-        $flush = function (): void {
-            try {
-                $this->flush();
-            } catch (\Throwable $e) {
-                try {
-                    evo()->logEvent(0, 3, 'Purge failed: ' . $e->getMessage(), Client::LOG_SOURCE);
-                } catch (\Throwable) {
-                    // Nothing left to tell.
-                }
-            }
-        };
-
         if (UrlBuilder::inConsole()) {
-            $flush();
+            if ($now) {
+                $this->safeFlush();
+
+                return;
+            }
+
+            if (!$this->scheduled) {
+                $this->scheduled = true;
+                register_shutdown_function(fn () => $this->safeFlush());
+            }
 
             return;
         }
@@ -144,9 +150,23 @@ final class PurgeCollector
         $this->scheduled = true;
 
         try {
-            evo()->deferAfterResponse($flush);
+            evo()->deferAfterResponse(fn () => $this->safeFlush());
         } catch (\Throwable) {
-            register_shutdown_function($flush);
+            register_shutdown_function(fn () => $this->safeFlush());
+        }
+    }
+
+    /** Never let a purge break what asked for it (a save in cron, an import). */
+    private function safeFlush(): void
+    {
+        try {
+            $this->flush();
+        } catch (\Throwable $e) {
+            try {
+                evo()->logEvent(0, 3, 'Purge failed: ' . $e->getMessage(), Client::LOG_SOURCE);
+            } catch (\Throwable) {
+                // Nothing left to tell.
+            }
         }
     }
 }

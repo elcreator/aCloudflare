@@ -53,6 +53,12 @@
         .acf .acf-error { background: #fbe3e1; color: #7d241b; }
         .acf .acf-ok { background: #d5f5e3; color: #1e5c34; }
         .acf .acf-message[hidden] { display: none; }
+        .acf h3 { font-size: 13.5px; margin: 14px 0 6px; }
+        .acf .acf-rule-list table { margin-bottom: 6px; }
+        .acf .acf-rule-list td:last-child { width: 1%; white-space: nowrap; text-align: right; }
+        .acf .acf-rule-list input[data-acf-filter] { margin: 0 0 6px; }
+        .acf button.acf-part { padding: 1px 8px; font-weight: 600; min-width: 34px; }
+        .acf .acf-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: #eef0f2; color: #52606d; }
     </style>
 </head>
 <body class="acf {{ $theme['classes'] ?? '' }}" data-base-url="{{ $baseUrl }}" data-csrf="{{ $csrf }}">
@@ -304,7 +310,23 @@
             @endif
         </div>
 
+        @if ($rules['zones'] !== [])
+            <div class="acf-card acf-wide">
+                <h2>{{ $t('rules_check') }}</h2>
+                <p class="acf-muted">{{ $t('rules_check_hint') }}</p>
+                <form data-acf-check class="acf-row">
+                    <input type="text" name="path" placeholder="/catalog/item/" spellcheck="false" style="max-width: 420px">
+                    <button type="submit" class="acf-btn">{{ $t('rules_check_run') }}</button>
+                </form>
+                <div data-acf-check-result></div>
+            </div>
+        @endif
+
         @foreach ($rules['zones'] as $zone)
+            @php
+                $alt = $zone['alternative'];
+                $other = $alt['length'] !== null ? $t('rules_alt_length', ['length' => $alt['length']]) : $t('rules_alt_' . $alt['note']);
+            @endphp
             <div class="acf-card acf-wide" data-acf-rule-zone="{{ $zone['zone'] }}">
                 <h2>{{ $t('rules_zone', ['zone' => $zone['zone']]) }}</h2>
                 <p>
@@ -315,22 +337,59 @@
                     @endif
                 </p>
                 <p class="acf-muted">{{ implode(', ', $zone['hosts']) }}</p>
-                <h2>{{ $t('rules_expression', ['length' => $zone['length']]) }}</h2>
-                <pre><code data-acf-expression>{{ $zone['expression'] }}</code></pre>
-                <h2>{{ $t('rules_sources') }}</h2>
-                <table>
-                    <thead><tr><th>{{ $t('rules_source') }}</th><th>{{ $t('rules_paths') }}</th><th>{{ $t('rules_cookies') }}</th><th>{{ $t('rules_query_params') }}</th></tr></thead>
-                    <tbody>
-                    @foreach ($zone['sources'] as $source => $entries)
-                        <tr>
-                            <td><code>{{ $source }}</code></td>
-                            <td>@foreach ($entries['paths'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
-                            <td>@foreach ($entries['cookies'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
-                            <td>@foreach ($entries['query_params'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
-                        </tr>
-                    @endforeach
-                    </tbody>
-                </table>
+                @if ($zone['too_long'])
+                    <p class="acf-notice acf-error">{{ $t('rules_too_long', ['length' => $zone['length'], 'max' => $zone['max_length']]) }}</p>
+                @endif
+                <p>{{ $zone['mode'] === 'allow'
+                    ? $t('rules_mode_allow', ['count' => count($zone['cached']), 'length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other])
+                    : $t('rules_mode_deny', ['length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other]) }}</p>
+
+                <div class="acf-grid acf-rule-lists">
+                    <div class="acf-rule-list" data-acf-rule-list>
+                        <h2><span class="acf-badge acf-yes">{{ $t('rules_cached') }}</span></h2>
+                        <p class="acf-muted">{{ $zone['mode'] === 'allow' ? $t('rules_cached_listed', ['count' => count($zone['cached'])]) : $t('rules_cached_default') }}</p>
+                        @if (count($zone['cached']) > 15)
+                            <input type="text" data-acf-filter placeholder="{{ $t('rules_filter') }}" spellcheck="false">
+                        @endif
+                        @include('aCloudflare::rule-rows', ['rows' => $zone['cached'], 'cached' => true])
+                        @if ($zone['suggested'] !== [])
+                            <h3>{{ $t('rules_suggested_title') }}</h3>
+                            <p class="acf-muted">{{ $t('rules_suggested') }}</p>
+                            @include('aCloudflare::rule-rows', ['rows' => $zone['suggested'], 'cached' => true])
+                        @endif
+                        @if ($zone['removed'] !== [])
+                            <h3>{{ $t('rules_removed') }}</h3>
+                            @include('aCloudflare::rule-rows', ['rows' => $zone['removed'], 'cached' => true])
+                        @endif
+                    </div>
+                    <div class="acf-rule-list" data-acf-rule-list>
+                        <h2><span class="acf-badge acf-no">{{ $t('rules_not_cached') }}</span></h2>
+                        <p class="acf-muted">{{ $t('rules_not_cached_hint') }}@if ($zone['mode'] === 'allow') {{ $t('rules_not_cached_unlisted') }}@endif</p>
+                        @if (count($zone['not_cached']) > 15)
+                            <input type="text" data-acf-filter placeholder="{{ $t('rules_filter') }}" spellcheck="false">
+                        @endif
+                        @include('aCloudflare::rule-rows', ['rows' => $zone['not_cached'], 'cached' => false])
+                    </div>
+                </div>
+
+                <details><summary>{{ $t('rules_expression', ['length' => $zone['length']]) }}</summary>
+                    <pre><code data-acf-expression>{{ $zone['expression'] }}</code></pre>
+                </details>
+                <details><summary>{{ $t('rules_sources') }}</summary>
+                    <table>
+                        <thead><tr><th>{{ $t('rules_source') }}</th><th>{{ $t('rules_paths') }}</th><th>{{ $t('rules_cookies') }}</th><th>{{ $t('rules_query_params') }}</th></tr></thead>
+                        <tbody>
+                        @foreach ($zone['sources'] as $source => $entries)
+                            <tr>
+                                <td><code>{{ $source }}</code></td>
+                                <td>@foreach ($entries['paths'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                                <td>@foreach ($entries['cookies'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                                <td>@foreach ($entries['query_params'] as $v)<div><code>{{ $v }}</code></div>@endforeach</td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                </details>
                 <details><summary>{{ $t('rules_sent') }}</summary>
                     <pre><code>{{ json_encode($zone['rules'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</code></pre>
                 </details>
@@ -1055,6 +1114,14 @@
     'network' => $t('page_network_error'),
     'fix_read_only' => $t('doctor_fix_read_only'),
     'fix_failed' => $t('doctor_fix_failed'),
+    'cached' => $t('rules_cached'),
+    'not_cached' => $t('rules_not_cached'),
+    'check_visitors' => $t('rules_check_visitors'),
+    'reason_kept' => $t('rules_check_reason_kept'),
+    'reason_excluded' => $t('rules_check_reason_excluded'),
+    'reason_listed' => $t('rules_check_reason_listed'),
+    'reason_not_listed' => $t('rules_check_reason_not_listed'),
+    'reason_default' => $t('rules_check_reason_default'),
 ], $json) !!}</script>
 <script>
 (function () {
@@ -1158,6 +1225,44 @@
             if (window.confirm(i18n.confirm_rules_remove)) { post('rules/remove', { confirm: '1' }); }
         });
     });
+
+    document.querySelectorAll('[data-acf-filter]').forEach(function (input) {
+        input.addEventListener('input', function () {
+            var q = input.value.trim().toLowerCase();
+            input.closest('[data-acf-rule-list]').querySelectorAll('[data-acf-rule-row]').forEach(function (tr) {
+                tr.hidden = q !== '' && tr.getAttribute('data-acf-rule-row').indexOf(q) === -1;
+            });
+        });
+    });
+
+    var check = document.querySelector('[data-acf-check]');
+    if (check) {
+        check.addEventListener('submit', function (event) {
+            event.preventDefault();
+            post('rules/check', formData(check), function (json) {
+                try { sessionStorage.removeItem(FLASH); } catch (e) {}
+                var out = document.querySelector('[data-acf-check-result]');
+                out.textContent = '';
+                (json.check.zones || []).forEach(function (z) {
+                    var p = document.createElement('p');
+                    var badge = document.createElement('span');
+                    badge.className = 'acf-badge ' + (z.cached ? 'acf-yes' : 'acf-no');
+                    badge.textContent = z.cached ? i18n.cached : i18n.not_cached;
+                    var code = document.createElement('code');
+                    code.textContent = json.check.path;
+                    p.appendChild(badge);
+                    p.appendChild(document.createTextNode(' '));
+                    p.appendChild(code);
+                    p.appendChild(document.createTextNode(' (' + z.zone + '): ' + (i18n['reason_' + z.reason] || z.reason).replace(':entry', z.entry || '')));
+                    out.appendChild(p);
+                });
+                var note = document.createElement('p');
+                note.className = 'acf-muted';
+                note.textContent = i18n.check_visitors;
+                out.appendChild(note);
+            });
+        });
+    }
 
     var realip = document.querySelector('[data-acf-realip]');
     if (realip) {

@@ -11,8 +11,12 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * What must never be edge-cached, from every source: the core, the package adapters, listeners
- * of the string event `aCloudflare.CollectBypass`, auto-detected documents and the list a person
- * keeps on the Rules tab.
+ * of the string event `aCloudflare.CollectBypass` and the list a person keeps on the Rules tab,
+ * less the parts the person took out ({@see Overrides}).
+ *
+ * Evo's own `cacheable` flag is not a source: it governs the CMS page cache, not the edge, and an
+ * edited page is purged at the edge anyway. Documents Evo does not cache (or that are not HTML)
+ * are only offered as suggestions ({@see suggestions()}).
  *
  * Three kinds: `paths` (exact, or a prefix when ending in `*`), `cookies` (a request carrying the
  * name bypasses) and `query_params` (a name, or a prefix ending in `*`). Every entry is
@@ -35,28 +39,37 @@ class BypassRegistry
     public const MARKETING = ['utm_*', 'gclid'];
 
     /** Sources whose paths are CMS pages, served under every sLang language. */
-    public const PAGE_SOURCES = ['documents', 'user'];
+    public const PAGE_SOURCES = ['user'];
 
-    /** @var array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>|null */
-    private ?array $documents = null;
+    /** acf_state flag: the old automatic document exclusions were copied into the person's list once. */
+    public const STATE_DOCUMENTS_MIGRATED = 'rules_documents_migrated';
+
+    /** @var list<array{id: int, title: string, path: string, reason: string}>|null */
+    private ?array $suggested = null;
+
+    /** @var list<string>|null */
+    private ?array $pages = null;
 
     /**
-     * @param (\Closure(): list<string>)|null $documentPaths test seam for the document scan
+     * @param (\Closure(): list<string|array{id?: int, title?: string, path: string, reason?: string}>)|null $documentPaths test seam for the scan of documents Evo does not cache
      * @param Languages|false|null $languages null: detect sLang; false: no language prefixes
+     * @param (\Closure(): list<string>)|null $pagePaths test seam for the paths of every published page
      */
     public function __construct(
         private ?Adapters $adapters = null,
         private ?\Closure $documentPaths = null,
         private ?UrlBuilder $urls = null,
         private Languages|false|null $languages = null,
+        private ?\Closure $pagePaths = null,
     ) {
     }
 
     /**
-     * Entries per source, then merged.
+     * Entries per source, then merged; `removed` and `keep` come from {@see Overrides} and are
+     * already applied to the merged lists (`sources` still show everything each source asked for).
      *
      * @param list<string> $hosts
-     * @return array{paths: list<string>, cookies: list<string>, query_params: list<string>, sources: array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>}
+     * @return array{paths: list<string>, cookies: list<string>, query_params: list<string>, sources: array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>, removed: array{paths: list<string>, cookies: list<string>, query_params: list<string>}, keep: list<string>}
      */
     public function collect(?string $zone = null, array $hosts = []): array
     {
@@ -77,10 +90,6 @@ class BypassRegistry
 
             $name = is_string($answer['source'] ?? null) && trim($answer['source']) !== '' ? 'event:' . trim($answer['source']) : 'event:' . $index;
             $sources[$name] = self::merge($sources[$name] ?? null, $answer);
-        }
-
-        if (Config::rulesDocuments()) {
-            $sources['documents'] = ['paths' => $this->documentPaths(), 'cookies' => [], 'query_params' => []];
         }
 
         $sources['user'] = self::user();
@@ -116,7 +125,14 @@ class BypassRegistry
             sort($merged[$kind]);
         }
 
-        return $merged + ['sources' => $clean];
+        $applied = Overrides::apply($merged, Overrides::get());
+        $keep = $applied['keep'];
+
+        if ($keep !== [] && ($languages = $this->languages()) !== null) {
+            $keep = $languages->expand($keep);
+        }
+
+        return $applied['bypass'] + ['sources' => $clean, 'removed' => $applied['removed'], 'keep' => $keep];
     }
 
     private function languages(): ?Languages
@@ -226,52 +242,85 @@ class BypassRegistry
     }
 
     /**
-     * Paths of published documents that are not text/html or not cacheable. Read on demand, once
-     * per registry; a missing column or table yields none.
+     * Published documents Evo does not cache or that are not text/html: the edge caches them unless
+     * someone excludes them, so they are offered with a one-click exclusion. Read once per registry,
+     * at most `rules.documents_limit`; a missing column or table yields none.
+     *
+     * @return list<array{id: int, title: string, path: string, reason: string}>
+     */
+    public function suggestions(): array
+    {
+        if ($this->suggested !== null) {
+            return $this->suggested;
+        }
+
+        $found = [];
+
+        try {
+            if ($this->documentPaths !== null) {
+                foreach (($this->documentPaths)() as $item) {
+                    $item = is_array($item) ? $item : ['path' => (string) $item];
+                    $found[] = ['id' => (int) ($item['id'] ?? 0), 'title' => (string) ($item['title'] ?? ''), 'path' => (string) ($item['path'] ?? ''), 'reason' => (string) ($item['reason'] ?? 'evo_uncached')];
+                }
+            } elseif (Config::rulesDocuments()) {
+                $found = $this->scanUncached(Config::rulesDocumentsLimit());
+            }
+        } catch (\Throwable) {
+            $found = [];
+        }
+
+        $out = [];
+
+        foreach ($found as $item) {
+            $path = self::normalize('paths', $item['path']);
+
+            if ($path !== null && !isset($out[$path])) {
+                $out[$path] = ['path' => $path] + $item;
+            }
+        }
+
+        return $this->suggested = array_values($out);
+    }
+
+    /** Published pages (no weblinks), cheap: decides whether listing them could ever be shorter. */
+    public function pageCount(): int
+    {
+        if ($this->pagePaths !== null) {
+            return count(($this->pagePaths)());
+        }
+
+        try {
+            return (int) $this->pageQuery()->count();
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * Paths of every published page, under every sLang language, the home page included. Empty
+     * when there are more than `$limit` pages.
      *
      * @return list<string>
      */
-    private function documentPaths(): array
+    public function pagePaths(int $limit): array
     {
-        if ($this->documentPaths !== null) {
-            return ($this->documentPaths)();
-        }
-
-        if ($this->documents !== null) {
-            return $this->documents['paths'];
+        if ($this->pages !== null) {
+            return $this->pages;
         }
 
         $paths = [];
 
         try {
-            $limit = Config::rulesDocumentsLimit();
-            $hasType = Schema::hasColumn('site_content', 'contentType');
-            $hasCacheable = Schema::hasColumn('site_content', 'cacheable');
-
-            if ($limit > 0 && ($hasType || $hasCacheable)) {
-                $ids = DB::table('site_content')
-                    ->where('published', 1)
-                    ->where('deleted', 0)
-                    ->where(function ($q) use ($hasType, $hasCacheable) {
-                        if ($hasType) {
-                            $q->orWhere('contentType', '!=', 'text/html');
-                        }
-
-                        if ($hasCacheable) {
-                            $q->orWhere('cacheable', 0);
-                        }
-                    })
-                    ->orderBy('id')
-                    ->limit($limit)
-                    ->pluck('id');
-
+            if ($this->pagePaths !== null) {
+                $paths = ($this->pagePaths)();
+            } elseif ($this->pageCount() <= $limit) {
                 $urls = $this->urls ??= new UrlBuilder();
 
-                foreach ($ids as $id) {
+                foreach ($this->pageQuery()->orderBy('id')->limit($limit)->pluck('id') as $id) {
                     $url = $urls->forDocument((int) $id);
                     $path = $url !== null ? (string) parse_url($url, PHP_URL_PATH) : '';
 
-                    if ($path !== '' && $path !== '/') {
+                    if ($path !== '') {
                         $paths[] = $path;
                     }
                 }
@@ -280,9 +329,94 @@ class BypassRegistry
             $paths = [];
         }
 
-        $this->documents = ['paths' => $paths, 'cookies' => [], 'query_params' => []];
+        $paths = array_values(array_filter(array_map('strval', $paths), static fn ($p) => str_starts_with($p, '/') && !preg_match('/[\x00-\x20\x7f"\\\\*]/', $p)));
 
-        return $paths;
+        if ($paths !== [] && ($languages = $this->languages()) !== null) {
+            $paths = [...$languages->expand($paths), ...(in_array($languages->home(), $paths, true) ? $languages->homes() : [])];
+        }
+
+        $paths = array_values(array_unique($paths));
+        sort($paths);
+
+        return $this->pages = $paths;
+    }
+
+    /**
+     * Once, when the rule is live: copy what the old automatic document exclusion listed into the
+     * person's own list, so the live rule does not change behind their back; each line can then be
+     * taken out with one click. Later scans only suggest.
+     */
+    public function migrateDocuments(bool $ruleLive): void
+    {
+        if (State::get(self::STATE_DOCUMENTS_MIGRATED) !== null) {
+            return;
+        }
+
+        State::put(self::STATE_DOCUMENTS_MIGRATED, date(DATE_ATOM));
+
+        if (!$ruleLive || !Config::rulesDocuments()) {
+            return;
+        }
+
+        $paths = array_column($this->suggestions(), 'path');
+
+        if ($paths !== []) {
+            $user = self::user();
+            $user['paths'] = [...$user['paths'], ...$paths];
+            self::saveUser($user);
+        }
+    }
+
+    /** @return list<array{id: int, title: string, path: string, reason: string}> */
+    private function scanUncached(int $limit): array
+    {
+        $hasType = Schema::hasColumn('site_content', 'contentType');
+        $hasCacheable = Schema::hasColumn('site_content', 'cacheable');
+
+        if ($limit <= 0 || (!$hasType && !$hasCacheable)) {
+            return [];
+        }
+
+        $columns = ['id', 'pagetitle', ...($hasType ? ['contentType'] : []), ...($hasCacheable ? ['cacheable'] : [])];
+        $rows = $this->pageQuery()
+            ->where(function ($q) use ($hasType, $hasCacheable) {
+                if ($hasType) {
+                    $q->orWhere('contentType', '!=', 'text/html');
+                }
+
+                if ($hasCacheable) {
+                    $q->orWhere('cacheable', 0);
+                }
+            })
+            ->orderBy('id')
+            ->limit($limit)
+            ->get($columns);
+
+        $urls = $this->urls ??= new UrlBuilder();
+        $found = [];
+
+        foreach ($rows as $row) {
+            $url = $urls->forDocument((int) $row->id);
+            $path = $url !== null ? (string) parse_url($url, PHP_URL_PATH) : '';
+
+            if ($path !== '' && $path !== '/') {
+                $notHtml = $hasType && (string) ($row->contentType ?? 'text/html') !== 'text/html';
+                $found[] = ['id' => (int) $row->id, 'title' => (string) $row->pagetitle, 'path' => $path, 'reason' => $notHtml ? 'not_html' : 'evo_uncached'];
+            }
+        }
+
+        return $found;
+    }
+
+    private function pageQuery(): \Illuminate\Database\Query\Builder
+    {
+        $query = DB::table('site_content')->where('published', 1)->where('deleted', 0);
+
+        if (Schema::hasColumn('site_content', 'type')) {
+            $query->where('type', '!=', 'reference');
+        }
+
+        return $query;
     }
 
     private static function merge(?array $into, array $answer): array

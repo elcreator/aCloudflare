@@ -5,7 +5,9 @@ namespace Elcreator\aCloudflare\Rules;
 use Elcreator\aCloudflare\Api\ApiException;
 use Elcreator\aCloudflare\Api\Client;
 use Elcreator\aCloudflare\Edge\EdgeService;
+use Elcreator\aCloudflare\Queue\Dispatcher;
 use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
@@ -97,19 +99,31 @@ class RuleSync
     /**
      * What apply() would send, per zone. No API call.
      *
-     * @return list<array{zone: string, hosts: list<string>, rules: list<array<string, mixed>>, expression: string, length: int, hash: string, sources: array<string, mixed>}>
+     * @return list<array{zone: string, hosts: list<string>, rules: list<array<string, mixed>>, expression: string, length: int, hash: string, sources: array<string, mixed>, mode: string, allow: list<string>|null, alternative: array<string, mixed>, bypass: array<string, list<string>>, removed: array<string, list<string>>, keep: list<string>, max_length: int, too_long: bool}>
      */
     public function preview(?string $zone = null): array
     {
         $plans = [];
+        $registry = $this->registry();
+        $registry->migrateDocuments(array_filter(self::state(), static fn ($z) => ($z['active'] ?? false) === true) !== []);
+        $max = Config::rulesMaxExpression();
 
         foreach ($this->zoneHosts() as $id => $hosts) {
             if ($zone !== null && $zone !== $id) {
                 continue;
             }
 
-            $bypass = $this->registry()->collect($id, $hosts);
-            $rules = [$this->builder()->html($hosts, $bypass, Config::rulesEdgeTtl())];
+            $collected = $registry->collect($id, $hosts);
+            $path = PathPlan::choose(
+                $this->builder(),
+                $hosts,
+                $collected,
+                static fn () => $registry->pageCount(),
+                static fn (int $limit) => $registry->pagePaths($limit),
+                Config::rulesPathMode(),
+                Config::rulesPagesLimit(),
+            );
+            $rules = [$this->builder()->html($hosts, $collected, Config::rulesEdgeTtl(), $path['expression'])];
             $static = Config::rulesStatic();
 
             if ($static['enabled']) {
@@ -120,10 +134,18 @@ class RuleSync
                 'zone' => $id,
                 'hosts' => $hosts,
                 'rules' => $rules,
-                'expression' => $rules[0]['expression'],
-                'length' => strlen($rules[0]['expression']),
+                'expression' => $path['expression'],
+                'length' => $path['length'],
                 'hash' => self::hash($rules),
-                'sources' => $bypass['sources'],
+                'sources' => $collected['sources'],
+                'mode' => $path['mode'],
+                'allow' => $path['allow'],
+                'alternative' => $path['alternative'],
+                'bypass' => ['paths' => $collected['paths'], 'cookies' => $collected['cookies'], 'query_params' => $collected['query_params']],
+                'removed' => $collected['removed'],
+                'keep' => $collected['keep'],
+                'max_length' => $max,
+                'too_long' => $path['length'] > $max,
             ];
         }
 
@@ -131,7 +153,8 @@ class RuleSync
     }
 
     /**
-     * Create, update or leave the package's rules in each zone (or one), as previewed.
+     * Create, update or leave the package's rules in each zone (or one), as previewed. A zone whose
+     * expression is longer than Cloudflare takes is not sent: its live rule stays as it was.
      *
      * @return list<array{zone: string, status: string, changes: array<string, string>, error?: string}>
      */
@@ -140,10 +163,34 @@ class RuleSync
         $results = [];
 
         foreach ($this->preview($zone) as $plan) {
-            $results[] = $this->applyZone($plan['zone'], $plan['rules'], $plan['hash']);
+            if ($plan['too_long']) {
+                $results[] = ['zone' => $plan['zone'], 'status' => 'failed', 'changes' => [], 'error' => Lang::get('rules_too_long', ['length' => $plan['length'], 'max' => $plan['max_length']])];
+                continue;
+            }
+
+            $results[] = $this->applyZone($plan['zone'], $plan['rules'], $plan['hash'], $plan['mode']);
         }
 
         return $results;
+    }
+
+    /**
+     * When a live rule lists the cached pages, a page that appears, disappears or moves changes
+     * the rule: queue a re-sync (deduplicated while queued). Editing a page changes nothing here.
+     */
+    public static function queueForPages(): void
+    {
+        $listing = array_filter(self::state(), static fn ($z) => ($z['active'] ?? false) === true && ($z['mode'] ?? PathPlan::DENY) === PathPlan::ALLOW);
+
+        if ($listing === []) {
+            return;
+        }
+
+        try {
+            Dispatcher::push(self::JOB, [], self::KEY);
+        } catch (\Throwable) {
+            // The next Apply or save tries again.
+        }
     }
 
     /**
@@ -157,7 +204,7 @@ class RuleSync
 
         foreach (array_keys($this->zoneHosts()) as $id) {
             if ($zone === null || $zone === $id) {
-                $results[] = $this->applyZone($id, [], null);
+                $results[] = $this->applyZone($id, [], null, null);
             }
         }
 
@@ -182,7 +229,7 @@ class RuleSync
      * @param list<array<string, mixed>> $desired
      * @return array{zone: string, status: string, changes: array<string, string>, error?: string}
      */
-    private function applyZone(string $zone, array $desired, ?string $hash): array
+    private function applyZone(string $zone, array $desired, ?string $hash, ?string $mode): array
     {
         try {
             $sync = (new PhaseRules($this->client()))->sync($zone, CacheRuleBuilder::PHASE, $desired, CacheRuleBuilder::REFS);
@@ -190,13 +237,13 @@ class RuleSync
             return ['zone' => $zone, 'status' => 'failed', 'changes' => [], 'error' => $e->getMessage()];
         }
 
-        $this->record($zone, $desired, $sync['ruleset'], $hash);
+        $this->record($zone, $desired, $sync['ruleset'], $hash, $mode);
 
         return ['zone' => $zone, 'status' => $sync['changes'] !== [] ? 'changed' : 'unchanged', 'changes' => $sync['changes']];
     }
 
     /** @param list<array<string, mixed>> $desired */
-    private function record(string $zone, array $desired, array $ruleset, ?string $hash): void
+    private function record(string $zone, array $desired, array $ruleset, ?string $hash, ?string $mode): void
     {
         $ruleId = PhaseRules::idOf($ruleset, CacheRuleBuilder::REF_HTML);
 
@@ -217,6 +264,7 @@ class RuleSync
             'ruleset_id' => isset($ruleset['id']) ? (string) $ruleset['id'] : null,
             'hash' => $hash,
             'static' => count($desired) > 1,
+            'mode' => $mode,
             'applied_at' => date(DATE_ATOM),
         ];
 
@@ -258,7 +306,7 @@ class RuleSync
         return $this->zones ??= new ZoneMap();
     }
 
-    private function registry(): BypassRegistry
+    public function registry(): BypassRegistry
     {
         return $this->registry ??= new BypassRegistry();
     }

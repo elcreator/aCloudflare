@@ -8,6 +8,7 @@ use Elcreator\aCloudflare\Purge\PurgeCollector;
 use Elcreator\aCloudflare\Queue\Dispatcher as QueueDispatcher;
 use Elcreator\aCloudflare\Redirects\RedirectList;
 use Elcreator\aCloudflare\Redirects\RedirectSync;
+use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\Lang;
 use Elcreator\aCloudflare\Support\State;
@@ -80,6 +81,13 @@ final class DocumentEvents
             if (is_object($event) && ($event->command ?? null) === 'cache:clear-full' && (int) ($event->exitCode ?? 1) === 0) {
                 $this->guard('siteRefreshed', ['reason' => 'cache_clear']);
             }
+
+            $this->cacheCleared();
+        });
+
+        // Cores that fire it (3.6): the page cache is gone, so a console purge can go now.
+        $events->listen('evolution.OnCacheCleared', function (): void {
+            $this->cacheCleared();
         });
     }
 
@@ -132,6 +140,8 @@ final class DocumentEvents
         $urls = [...$urls, ...$this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent']))];
         $urls = [...$urls, ...$this->tree()->siteWide($url ?? $before['url'] ?? null)];
 
+        $moved = false;
+
         if ($before !== null) {
             $moved = $before['alias'] !== $row['alias'] || $before['parent'] !== $row['parent']
                 || ($before['url'] !== null && $url !== null && $before['url'] !== $url);
@@ -156,6 +166,10 @@ final class DocumentEvents
         }
 
         $this->collector()->add($urls, 'doc_save', null, $id);
+
+        if ($moved || $wasVisible !== $isVisible) {
+            $this->pagesChanged();
+        }
     }
 
     /** OnDocPublished / OnDocUnPublished: a toggle always changes the page and its listings. */
@@ -173,6 +187,7 @@ final class DocumentEvents
         $urls = [...$urls, ...$this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent'])), ...$this->tree()->siteWide($url)];
 
         $this->collector()->add($urls, 'doc_publish', null, $id);
+        $this->pagesChanged();
     }
 
     /** OnDocFormDelete / OnDocFormUnDelete: the document, the children the core names, the ancestors, the sitemap. */
@@ -193,6 +208,7 @@ final class DocumentEvents
         $urls[] = $this->tree()->siteWide($url)[1];
 
         $this->collector()->add($urls, 'doc_delete', null, $id);
+        $this->pagesChanged();
     }
 
     /** OnDocDuplicate: a published copy appears in its parents' listings; a draft changes nothing. */
@@ -206,6 +222,7 @@ final class DocumentEvents
         }
 
         $this->collector()->add($this->tree()->urlsOf($this->tree()->ancestorsFrom($row['parent'])), 'doc_duplicate', null, $id);
+        $this->pagesChanged();
     }
 
     /**
@@ -261,6 +278,27 @@ final class DocumentEvents
         }
 
         $this->collector()->add($urls, 'doc_move', null, $id);
+        $this->pagesChanged();
+    }
+
+    /** A page appeared, went or moved: a rule that lists the cached pages must follow. */
+    private function pagesChanged(): void
+    {
+        try {
+            RuleSync::queueForPages();
+        } catch (\Throwable) {
+            // Never break the save.
+        }
+    }
+
+    /** OnCacheCleared, or a console command ended: a console process sends the purges it held. */
+    public function cacheCleared(): void
+    {
+        try {
+            $this->collector()->release();
+        } catch (\Throwable) {
+            // The shutdown flush still sends it.
+        }
     }
 
     /** OnSiteRefresh and `artisan cache:clear-full`: Purge Everything. */

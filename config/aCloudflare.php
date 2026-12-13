@@ -104,9 +104,18 @@ return [
         // Do not edge-cache requests carrying utm_* or gclid: origin code that captures them
         // (sCommerce's sc_marketing cookie) never runs on a cache hit.
         'bypass_marketing' => true,
-        // Bypass published documents that are not text/html or have cacheable = 0, up to this many.
+        // Offer published documents Evo does not cache (cacheable = 0) or that are not text/html as
+        // one-click exclusions, up to this many. Evo's flag is about its own page cache: such pages
+        // are edge-cached unless excluded.
         'documents' => true,
         'documents_limit' => 200,
+        // The rule's path part: 'deny' lists what is not cached, 'allow' lists every published page
+        // that is cached (other paths are not), 'auto' sends whichever expression is shorter.
+        'path_mode' => 'auto',
+        // Listing pages is considered only up to this many published documents.
+        'pages_limit' => 1500,
+        // Longest expression sent; Cloudflare refuses longer ones (4096 in its documentation).
+        'max_expression' => 4096,
         // A second rule giving static files an edge and browser TTL, for origins that send no Cache-Control.
         'static' => [
             'enabled' => false,

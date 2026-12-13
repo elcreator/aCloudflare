@@ -93,13 +93,27 @@ it('schedules again after a flush', function () {
     expect($history)->toHaveCount(2);
 });
 
-it('sends at once in a console process', function () {
+it('holds a console purge until the CMS has cleared its page cache, and sends a manual one at once', function () {
     $this->app->console = true;
-    acfPurger([acfCfOk([])], $history);
+    acfPurger([acfCfOk([]), acfCfOk([])], $history);
+    $collector = PurgeCollector::instance();
 
-    PurgeCollector::instance()->add('/a', 'import');
+    $collector->add('/a', 'import');
 
-    expect(AcfTestCore::$deferred)->toBe([])->and($history)->toHaveCount(1);
+    expect(AcfTestCore::$deferred)->toBe([])->and($history)->toHaveCount(0);
+
+    $collector->release();
+
+    expect($history)->toHaveCount(1)
+        ->and(acfBody($history[0])['files'])->toBe(['https://example.com/a']);
+
+    $collector->add('/b', 'manual');
+
+    expect($history)->toHaveCount(2);
+
+    $collector->release();
+
+    expect($history)->toHaveCount(2);
 });
 
 it('lets CollectPurgeUrls listeners add URLs, with reason, document id and URLs', function () {
@@ -400,6 +414,7 @@ it('never lets a failing console flush break the caller', function () {
     $collector = new PurgeCollector(new Purger(acfZones(), new Client('tok', acfMockHandler([])), new UrlBuilder('https://example.com/'), fn () => throw new RuntimeException('clock broke')));
 
     $collector->add('/a', 'import');
+    $collector->release();
 
     expect(implode("\n", array_column(AcfTestCore::$events, 2)))->toContain('Purge failed: clock broke');
 });

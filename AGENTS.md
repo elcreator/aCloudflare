@@ -35,7 +35,7 @@ src/Purge/                   PurgeCollector (request singleton), Purger (send + 
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
 src/Listeners/FileEvents     OnFileBrowser* / OnFileManagerUpload / aCloudflare.FilesChanged -> file URLs on every mapped host
 src/Integrations/            soft adapters (Integration base, available() lazy): SCommerce, SSeo, ADataForSeo, AImage
-src/Rules/                   BypassRegistry (exclusions from every source), Languages (sLang prefixes: page paths under every front language), Adapters (soft package table),
+src/Rules/                   BypassRegistry (exclusions from every source, suggestions, page paths), Overrides (one-click parts), PathPlan (deny/allow shape), Languages (sLang prefixes: page paths under every front language), Adapters (soft package table),
                              CacheRuleBuilder (pure rule/expression builder), RuleSync (preview/apply/remove), RuleSyncJob (`rules_sync`),
                              PhaseRules (own-rules writer for any ruleset phase: cache, WAF custom, rate limiting)
 src/Doctor/                  ZoneDoctor (zone settings vs recommendations, one-click fix), TemplateScan (documents not to
@@ -125,7 +125,8 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   rows, key + domain), else `EVO_SITE_HOSTNAMES` (comma list), else the site URL host. `www.` is matched both ways.
 
 - **Purge flow**: `PurgeCollector::instance()->add(urls, reason, host?, documentId?)` / `all(reason, host?)` only
-  collect; one `evo()->deferAfterResponse()` flush per request (console: sent at once). `Purger::purge()` dispatches
+  collect; one `evo()->deferAfterResponse()` flush per request (console: held until `OnCacheCleared`, any
+  `CommandFinished` or shutdown via `release()`, so the CMS page cache is gone first; reason `manual` goes at once). `Purger::purge()` dispatches
   `aCloudflare.CollectPurgeUrls` per (reason, document, host) group (payload wrapped as `[$payload]`: an associative
   array would be spread into arguments), makes URLs absolute (`UrlBuilder`), drops localhost/unmapped hosts with a
   log line, groups by zone (one `acf_purge_jobs` row per zone, `zone_id` column) and sends.
@@ -223,11 +224,19 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   `BypassRegistry::normalize()` rejects quotes, backslashes, whitespace/control chars and inner `*`, so listener
   answers cannot break out of the expression. Event `aCloudflare.CollectBypass` payload `{zone, hosts}` (wrapped),
   answer `{paths, cookies, query_params, source?}`; sources are named `event:<source|index>`. Legacy session cookie =
-  `SESSION_COOKIE_NAME` / `genEvoSessionName()` from the core. Documents: published, not deleted, `contentType !=
-  text/html` or `cacheable = 0`, path of `makeUrl(full)`, up to `rules.documents_limit`. User list in acf_state
-  `rules_bypass_user`; saving it queues `rules_sync` (key `acloudflare:rules`) when a rule is live. Manager routes:
-  POST `/rules/apply` (`zone?`), `/rules/remove` (`confirm`=1), `/rules/bypass` (`paths`, `cookies`, `query_params`
-  text). Only Free-plan operators (no regex `matches`); expression length is shown, not capped.
+  `SESSION_COOKIE_NAME` / `genEvoSessionName()` from the core. Evo's `cacheable` is not a source: documents with
+  `contentType != text/html` or `cacheable = 0` (published, not deleted, no weblinks, up to `rules.documents_limit`) are
+  only `BypassRegistry::suggestions()`; `migrateDocuments()` copies them into the user list once (flag
+  `rules_documents_migrated`) when a rule is live. Overrides (`Rules\Overrides`, acf_state `rules_overrides`
+  `{cache: paths, cookies, query_params}`) are applied in `collect()` (`removed`, `keep` in its answer). Shape:
+  `Rules\PathPlan::choose()` - `deny` (not (...)) or `allow` (`path in {pages}`, pages from `pagePaths()` minus excluded
+  plus kept), `auto` = shorter; `status()` answers "cached?" for a path. Preview fields `mode`, `allow`, `alternative`,
+  `bypass`, `removed`, `keep`, `max_length`, `too_long`; apply refuses a zone over `rules.max_expression` (4096) without
+  an API call. State also records `mode`; `RuleSync::queueForPages()` (DocumentEvents on publish/delete/move/new page)
+  re-syncs only a live `allow` rule. User list in acf_state `rules_bypass_user` (max 1000 per kind); saving it or a
+  one-click part queues `rules_sync` (key `acloudflare:rules`) when a rule is live. Manager routes: POST `/rules/apply`
+  (`zone?`), `/rules/remove` (`confirm`=1), `/rules/bypass` (`paths`, `cookies`, `query_params` text), `/rules/part`
+  (`op` cache|exclude, `kind`, `value`), `/rules/check` (`path`). Only Free-plan operators (no regex `matches`).
 - **Settings doctor** (`Doctor\ZoneDoctor`): `run()` sends GETs only (`zones/<id>/settings` + Smart Tiered Cache at
   `cache/tiered_cache_smart_topology_enable`, which is not under `settings/`) and stores acf_state `settings_doctor`
   `{zones: {<id>: {checked_at, error, can_edit, items: {key: {value, editable, status ok|warn|bad|unavailable, fix}}}}}`.

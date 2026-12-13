@@ -19,6 +19,9 @@ use Elcreator\aCloudflare\Redirects\RedirectSync;
 use Elcreator\aCloudflare\Redirects\Sources;
 use Elcreator\aCloudflare\Redirects\NotFoundSuggestions;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
+use Elcreator\aCloudflare\Rules\CacheRuleBuilder;
+use Elcreator\aCloudflare\Rules\Overrides;
+use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Security\Panic;
 use Elcreator\aCloudflare\Security\Toggles;
@@ -376,8 +379,8 @@ final class Actions
                 $clean[$kind][] = $normal;
             }
 
-            if (count($clean[$kind]) > 100) {
-                $errors[$kind] = Lang::get('rules_bypass_too_many', ['max' => 100]);
+            if (count($clean[$kind]) > 1000) {
+                $errors[$kind] = Lang::get('rules_bypass_too_many', ['max' => 1000]);
             }
         }
 
@@ -387,18 +390,135 @@ final class Actions
 
         BypassRegistry::saveUser($clean);
 
-        $queued = false;
+        return ['user' => BypassRegistry::user(), 'queued' => $this->queueRuleSync()];
+    }
 
-        if (array_filter(RuleSync::state(), static fn ($z) => ($z['active'] ?? false) === true) !== []) {
-            try {
-                Dispatcher::push(RuleSync::JOB, [], RuleSync::KEY, self::userId());
-                $queued = true;
-            } catch (\Throwable) {
-                $queued = false;
+    /**
+     * One click on a part of the HTML rule. `cache`: what `value` matches is cached by Cloudflare
+     * (the person's own line goes, a line from another source is overridden). `exclude`: it is
+     * not cached (an override goes, else the person's list gets the line). Paths are matched as
+     * written: an exact path, or a prefix ending in `*`.
+     *
+     * @return array{status: string, queued: bool}
+     * @throws ActionException
+     */
+    public function toggleRulePart(mixed $op, mixed $kind, mixed $value): array
+    {
+        $this->authorize(self::MANAGE);
+
+        $op = is_string($op) ? $op : '';
+        $kind = is_string($kind) ? $kind : '';
+
+        if (!in_array($op, ['cache', 'exclude'], true) || !in_array($kind, BypassRegistry::KINDS, true)) {
+            throw ActionException::invalid(['op' => Lang::get('rules_part_invalid')]);
+        }
+
+        $value = BypassRegistry::normalize($kind, $value);
+
+        if ($value === null) {
+            throw ActionException::invalid(['value' => Lang::get('rules_bypass_invalid', ['value' => '?'])]);
+        }
+
+        $user = BypassRegistry::user();
+        $overrides = Overrides::get();
+        $slot = $kind === 'paths' ? 'cache' : $kind;
+
+        if ($op === 'cache') {
+            $user[$kind] = array_values(array_diff($user[$kind], [$value]));
+
+            if ($this->listedElsewhere($kind, $value, $overrides[$slot], $user[$kind])) {
+                $overrides[$slot][] = $value;
+            }
+        } else {
+            $overrides[$slot] = array_values(array_diff($overrides[$slot], [$value]));
+
+            if (!$this->listedElsewhere($kind, $value, $overrides[$slot], $user[$kind])) {
+                $user[$kind][] = $value;
             }
         }
 
-        return ['user' => BypassRegistry::user(), 'queued' => $queued];
+        BypassRegistry::saveUser($user);
+        Overrides::put($overrides);
+
+        return ['status' => $op === 'cache' ? 'cached' : 'not_cached', 'queued' => $this->queueRuleSync()];
+    }
+
+    /**
+     * Whether Cloudflare caches a path in each zone, and the line that decides it. No API call.
+     *
+     * @return array{path: string, zones: list<array{zone: string, cached: bool, reason: string, entry: ?string, mode: string}>}
+     * @throws ActionException
+     */
+    public function checkRulePath(mixed $path): array
+    {
+        $this->authorize(self::VIEW);
+
+        $raw = is_string($path) ? trim($path) : '';
+
+        if (preg_match('#^https?://#i', $raw)) {
+            $raw = (string) parse_url($raw, PHP_URL_PATH);
+        }
+
+        $raw = '/' . ltrim($raw, '/');
+
+        if (strlen($raw) > 2000 || preg_match('/[\x00-\x20\x7f"\\\\]/', $raw)) {
+            throw ActionException::invalid(['path' => Lang::get('rules_bypass_invalid', ['value' => mb_substr($raw, 0, 100)])]);
+        }
+
+        $zones = [];
+
+        foreach ($this->ruleSync()->preview() as $plan) {
+            $zones[] = ['zone' => $plan['zone'], 'mode' => $plan['mode']] + PathPlan::status($plan, $raw);
+        }
+
+        return ['path' => $raw, 'zones' => $zones];
+    }
+
+    /**
+     * Whether a source other than the person's list asks for this entry (or, for an exact path,
+     * covers it with a prefix), not counting the entries taken out in `$overridden`. The person's
+     * own lines are `$own`; their sLang twins count as listed elsewhere.
+     *
+     * @param list<string> $overridden
+     * @param list<string> $own
+     */
+    private function listedElsewhere(string $kind, string $value, array $overridden, array $own): bool
+    {
+        try {
+            $sources = $this->ruleSync()->registry()->collect()['sources'];
+        } catch (\Throwable) {
+            return true;
+        }
+
+        foreach ($sources as $name => $entries) {
+            foreach ($entries[$kind] ?? [] as $entry) {
+                if (in_array($entry, $overridden, true) || ($name === 'user' && (in_array($entry, $own, true) || in_array($entry, BypassRegistry::user()[$kind], true)))) {
+                    continue;
+                }
+
+                if ($entry === $value || ($kind === 'paths' && !str_ends_with($value, '*') && CacheRuleBuilder::covers($entry, $value))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** When a rule is live, a re-sync goes through the queue. */
+    private function queueRuleSync(): bool
+    {
+        if (array_filter(RuleSync::state(), static fn ($z) => ($z['active'] ?? false) === true) === []) {
+            return false;
+        }
+
+        try {
+            Dispatcher::push(RuleSync::JOB, [], RuleSync::KEY, self::userId());
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**

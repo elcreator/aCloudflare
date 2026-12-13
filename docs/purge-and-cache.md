@@ -77,12 +77,37 @@ the ref `acloudflare_html`; only that rule (and the optional static file rule `a
 ever changed. Rules you made in the dashboard are left alone.
 
 Requests are never cached when they hit `/manager`, `/install`, carry a session cookie (`evo_session`, the legacy
-session name, `modx_remember_manager`) or `utm_*` / `gclid` (`rules.bypass_marketing`), go to a published document that
-is not `text/html` or has `cacheable = 0`, match an endpoint of an installed package (sCommerce, aSocial, sMultisite,
-aMount, sApi, eMCP, aFina, aVoucher), or match the list on the Cache rules tab. Other packages add their own exclusions by
-listening to the string event `aCloudflare.CollectBypass` (`{zone, hosts}`) and returning
-`{paths: [], cookies: [], query_params: [], source: 'name'}`; a path ending in `*` is a prefix.
+session name, `modx_remember_manager`) or `utm_*` / `gclid` (`rules.bypass_marketing`), match an endpoint of an
+installed package (sCommerce, aSocial, sMultisite, aMount, sApi, eMCP, aFina, aVoucher), or match the list on the Cache
+rules tab. Other packages add their own exclusions by listening to the string event `aCloudflare.CollectBypass`
+(`{zone, hosts}`) and returning `{paths: [], cookies: [], query_params: [], source: 'name'}`; a path ending in `*` is a
+prefix.
 
-With sLang, the document paths and the list on the Cache rules tab are excluded under every front-end language:
-`/cart/` also excludes `/en/cart/`, following sLang's URL segments and whether the default language has a prefix.
+Evo's `cacheable` flag is not an exclusion: it only switches Evo's own page cache, while every page the edge does not
+cache is traffic the origin serves (and the hosting bills). Saving a page purges that page at the edge, so pages are
+edge-cached unless excluded. Documents with `cacheable = 0` or a content type other than `text/html` (and documents the
+template scan flags) are listed on the Cache rules tab under "Pages Evo does not cache" with a one-click exclusion.
+When a rule was already live before this change, the documents the old automatic exclusion listed were copied into the
+person's list once, so the live rule did not change on its own.
+
+The tab shows two lists, **Cached by CF** and **Not cached by CF**. Every part of the rule (a path, a cookie, a query
+parameter) has a button: (✕) takes it out of the expression, (+) adds one. Taking out a part another source added
+(a package, the core) is remembered as an override in acf_state `rules_overrides` and listed under "Taken out by you",
+where (+) restores it. An exact path a person keeps cached is cached even under an excluded prefix. "Check a URL" says
+whether a path is cached and which line decides.
+
+The rule takes the shorter of two shapes (`rules.path_mode`, default `auto`):
+
+- `deny` lists what is not cached; every other path on the hosts is cached.
+- `allow` lists every published page that is cached (excluded pages left out); anything else, such as package routes
+  or addresses that are not pages, is not cached. A page that appears, goes or moves re-syncs a live listing rule
+  through the queue; editing a page does not.
+
+Exact paths share one `in {...}` set, so each costs its own length plus three characters. Listing pages is considered
+only up to `rules.pages_limit` published documents, and not built at all when four characters a page could not beat
+the `deny` expression. Cloudflare refuses expressions over 4096 characters (`rules.max_expression`): such a zone is not
+sent, the live rule stays as it was, and the tab says so.
+
+With sLang, the list on the Cache rules tab (and listed pages) count under every front-end language: `/cart/` also
+excludes `/en/cart/`, following sLang's URL segments and whether the default language has a prefix.
 Package endpoints and event answers are not language-routed and stay as given.

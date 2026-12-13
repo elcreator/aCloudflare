@@ -30,20 +30,24 @@ final class CacheRuleBuilder
 
     public const DESCRIPTION_PREFIX = '[aCloudflare] ';
 
+    /** Cloudflare's documented maximum length of a rule expression (rules language, every plan). */
+    public const MAX_EXPRESSION = 4096;
+
     /** Browser TTL mode for "Bypass cache" (UNVERIFIED against the API schema; docs also list bypass_by_default). */
     public const BROWSER_BYPASS = 'bypass';
 
     /**
      * @param list<string> $hosts the zone's hosts this site serves
      * @param array{paths: list<string>, cookies: list<string>, query_params: list<string>} $bypass
+     * @param string|null $expression one already built (see {@see PathPlan}); default: the excluding shape
      * @return array<string, mixed>
      */
-    public function html(array $hosts, array $bypass, int $edgeTtl): array
+    public function html(array $hosts, array $bypass, int $edgeTtl, ?string $expression = null): array
     {
         return [
             'ref' => self::REF_HTML,
             'description' => self::DESCRIPTION_PREFIX . 'HTML cache, managed by the aCloudflare package (edits are overwritten)',
-            'expression' => $this->expression($hosts, $bypass),
+            'expression' => $expression ?? $this->expression($hosts, $bypass),
             'action' => self::ACTION,
             'action_parameters' => [
                 'cache' => true,
@@ -84,34 +88,91 @@ final class CacheRuleBuilder
     }
 
     /**
+     * Two shapes for the path part, the rest is the same. Without `$allow` the rule lists what is
+     * not cached: `not (excluded paths or cookies or query parameters)`, and `$keep` (exact paths a
+     * person wants cached) escapes the excluded prefixes. With `$allow` it lists the only paths that
+     * are cached, and only cookies and query parameters are carved out.
+     *
      * @param list<string> $hosts
      * @param array{paths: list<string>, cookies: list<string>, query_params: list<string>} $bypass
+     * @param list<string>|null $allow exact paths, or prefixes ending in `*`
+     * @param list<string> $keep exact paths
      */
-    public function expression(array $hosts, array $bypass): string
+    public function expression(array $hosts, array $bypass, ?array $allow = null, array $keep = []): string
     {
         $parts = ['http.request.method eq "GET"', self::hostClause($hosts)];
-        $carve = [];
-
-        foreach ($bypass['paths'] ?? [] as $path) {
-            $carve[] = str_ends_with($path, '*')
-                ? 'starts_with(http.request.uri.path, ' . self::quote(substr($path, 0, -1)) . ')'
-                : 'http.request.uri.path eq ' . self::quote($path);
-        }
+        $visitor = [];
 
         foreach ($bypass['cookies'] ?? [] as $cookie) {
-            $carve[] = 'http.cookie contains ' . self::quote($cookie);
+            $visitor[] = 'http.cookie contains ' . self::quote($cookie);
         }
 
         foreach ($bypass['query_params'] ?? [] as $param) {
             // utm_* matches any utm_ name; a plain name is matched with its "=", so "page" does not catch "homepage=".
-            $carve[] = 'http.request.uri.query contains ' . self::quote(str_ends_with($param, '*') ? substr($param, 0, -1) : $param . '=');
+            $visitor[] = 'http.request.uri.query contains ' . self::quote(str_ends_with($param, '*') ? substr($param, 0, -1) : $param . '=');
         }
+
+        $paths = $allow !== null ? [] : self::pathClauses($bypass['paths'] ?? []);
+
+        if ($allow !== null) {
+            $parts[] = self::group(self::pathClauses($allow));
+        } elseif ($keep !== [] && $paths !== []) {
+            $parts[] = '(' . self::group(self::pathClauses($keep)) . ' or not ' . self::group($paths, true) . ')';
+            $paths = [];
+        }
+
+        $carve = [...$paths, ...$visitor];
 
         if ($carve !== []) {
             $parts[] = 'not (' . implode(' or ', $carve) . ')';
         }
 
         return '(' . implode(' and ', $parts) . ')';
+    }
+
+    /**
+     * Exact paths in one `in {...}` set (one `eq` when alone), prefixes as `starts_with`.
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public static function pathClauses(array $paths): array
+    {
+        $exact = [];
+        $clauses = [];
+
+        foreach ($paths as $path) {
+            if (str_ends_with($path, '*')) {
+                $clauses[] = 'starts_with(http.request.uri.path, ' . self::quote(substr($path, 0, -1)) . ')';
+            } else {
+                $exact[] = $path;
+            }
+        }
+
+        if (count($exact) === 1) {
+            array_unshift($clauses, 'http.request.uri.path eq ' . self::quote($exact[0]));
+        } elseif ($exact !== []) {
+            array_unshift($clauses, 'http.request.uri.path in ' . self::set($exact));
+        }
+
+        return $clauses;
+    }
+
+    /** Whether a path is covered by an entry (exact, or a prefix ending in `*`). */
+    public static function covers(string $entry, string $path): bool
+    {
+        return str_ends_with($entry, '*') ? str_starts_with($path, substr($entry, 0, -1)) : $entry === $path;
+    }
+
+    /** @param list<string> $clauses */
+    private static function group(array $clauses, bool $always = false): string
+    {
+        if ($clauses === []) {
+            // Never true: every request path starts with a slash.
+            return 'http.request.uri.path eq ""';
+        }
+
+        return count($clauses) === 1 && !$always ? $clauses[0] : '(' . implode(' or ', $clauses) . ')';
     }
 
     /** Whether a rule from Cloudflare is one this package made. */

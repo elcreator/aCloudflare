@@ -117,6 +117,18 @@ final class ApiController extends Controller
         ));
     }
 
+    /** `op` (cache|exclude), `kind` (paths|cookies|query_params), `value`. */
+    public function toggleRulePart(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => $this->actions()->toggleRulePart($request->input('op'), $request->input('kind'), $request->input('value')));
+    }
+
+    /** `path` (or a full URL). Reads the preview only. */
+    public function checkRulePath(Request $request): JsonResponse
+    {
+        return $this->mutate($request, fn () => ['check' => $this->actions()->checkRulePath($request->input('path'))]);
+    }
+
     /** Optional `zone` (id). Reads settings only. */
     public function runDoctor(Request $request): JsonResponse
     {

@@ -81,7 +81,7 @@ class WafTemplates
     public const MANAGER_CLAUSE = '(http.request.uri.path eq "/manager" or starts_with(http.request.uri.path, "/manager/"))';
 
     /** Bypass registry sources that are not third parties calling in. */
-    private const NOT_THIRD_PARTY = ['core', 'marketing', 'documents', 'user'];
+    private const NOT_THIRD_PARTY = ['core', 'marketing', 'user'];
 
     public function __construct(
         private ?Client $client = null,

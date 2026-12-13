@@ -72,6 +72,13 @@ class RulesCommand extends Command
             $applied = $state[$plan['zone']] ?? null;
             $this->line('Zone ' . $plan['zone'] . ' (' . implode(', ', $plan['hosts']) . ')');
             $this->line('  applied: ' . ($applied === null ? 'never' : (($applied['active'] ?? false) ? 'yes' : 'no') . ', ' . (($applied['hash'] ?? null) === $plan['hash'] ? 'current' : 'out of date')));
+            $alt = $plan['alternative'];
+            $this->line('  shape: ' . $plan['mode'] . ' (' . $alt['mode'] . ': ' . ($alt['length'] !== null ? $alt['length'] . ' chars' : $alt['note']) . ')');
+
+            if ($plan['too_long']) {
+                $this->error('  too long: ' . $plan['length'] . ' > ' . $plan['max_length'] . ' chars, apply refuses this zone');
+            }
+
             $this->line('  expression (' . $plan['length'] . ' chars):');
             $this->line('  ' . $plan['expression']);
             $this->line('  rules: ' . json_encode($plan['rules'], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
