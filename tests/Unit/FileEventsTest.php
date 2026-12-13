@@ -193,9 +193,16 @@ it('encodes names, keeps a subfolder site prefix and skips files outside the sit
     $collector = acfFileListener($this->root, 'https://example.com/shop/');
 
     acfFileFire('OnFileBrowserUpload', ['filepath' => $this->root . '/assets/files', 'filename' => 'price list.pdf']);
+    acfFileFire('OnFileBrowserUpload', ['filepath' => $this->root . '/assets/files', 'filename' => 'logo(1)+v2!.png']);
+    acfFileFire('OnFileBrowserUpload', ['filepath' => $this->root . '/assets/files', 'filename' => 'файл#2.txt']);
     acfFileFire('OnFileBrowserUpload', ['filepath' => dirname($this->root), 'filename' => 'outside.txt']);
 
-    expect(acfFileUrls($collector))->toBe(acfOnHosts('/shop/assets/files/price%20list.pdf'));
+    // as a browser requests them: KCFinder names a second upload logo(1).png, sent unescaped
+    expect(acfFileUrls($collector))->toBe(acfOnHosts(
+        '/shop/assets/files/%D1%84%D0%B0%D0%B9%D0%BB%232.txt',
+        '/shop/assets/files/logo(1)+v2!.png',
+        '/shop/assets/files/price%20list.pdf',
+    ));
 });
 
 it('moves a loopback host onto purge.site_url, as document URLs are', function () {

@@ -200,7 +200,7 @@ final class FileEvents
             }
 
             $relative = substr($path, strlen($root) + 1);
-            $encoded = implode('/', array_map('rawurlencode', explode('/', $relative)));
+            $encoded = implode('/', array_map(self::encode(...), explode('/', $relative)));
 
             foreach ($hosts as $host) {
                 // a loopback host (a console run, the demo) goes onto `purge.site_url`, as document URLs do
@@ -213,6 +213,18 @@ final class FileEvents
         }
 
         return array_keys($urls);
+    }
+
+    /**
+     * A path segment as a browser requests it, which is how Cloudflare keys it: spaces, `%`, `#`, `?` and
+     * non-ASCII escaped, the characters a browser sends as they are (`(`, `)`, `!`, `+`, ...) left alone.
+     */
+    private static function encode(string $segment): string
+    {
+        return strtr(rawurlencode($segment), [
+            '%21' => '!', '%24' => '$', '%26' => '&', '%27' => "'", '%28' => '(', '%29' => ')', '%2A' => '*',
+            '%2B' => '+', '%2C' => ',', '%3B' => ';', '%3D' => '=', '%3A' => ':', '%40' => '@',
+        ]);
     }
 
     private function rememberFolder(string $folder): void
