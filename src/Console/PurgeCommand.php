@@ -14,6 +14,7 @@ class PurgeCommand extends Command
 {
     protected $signature = 'cloudflare:purge
         {--url=* : URL or path to purge (repeatable)}
+        {--prefix=* : URL or path to purge with every deeper path and query string (repeatable)}
         {--doc=* : Document id whose URL to purge (repeatable)}
         {--all : Purge Everything in every mapped zone (or in the zone of --host)}
         {--host= : Host that paths and --all refer to (multisite)}';
@@ -23,11 +24,12 @@ class PurgeCommand extends Command
     public function handle(): int
     {
         $urls = array_values(array_filter(array_map('trim', (array) $this->option('url'))));
+        $prefixes = array_values(array_filter(array_map('trim', (array) $this->option('prefix'))));
         $docs = array_values(array_filter(array_map('intval', (array) $this->option('doc'))));
         $all = (bool) $this->option('all');
         $host = trim((string) $this->option('host')) ?: null;
 
-        if ((int) ($urls !== []) + (int) ($docs !== []) + (int) $all !== 1) {
+        if ((int) ($urls !== [] || $prefixes !== []) + (int) ($docs !== []) + (int) $all !== 1) {
             $this->error(Lang::get('cli_purge_usage'));
 
             return self::INVALID;
@@ -37,8 +39,8 @@ class PurgeCommand extends Command
 
         if ($all) {
             $requests[] = ['reason' => 'cli', 'host' => $host, 'everything' => true];
-        } elseif ($urls !== []) {
-            $requests[] = ['reason' => 'cli', 'host' => $host, 'urls' => $urls];
+        } elseif ($urls !== [] || $prefixes !== []) {
+            $requests[] = ['reason' => 'cli', 'host' => $host, 'urls' => $urls, 'prefixes' => $prefixes];
         } else {
             $builder = new UrlBuilder();
 
@@ -69,7 +71,7 @@ class PurgeCommand extends Command
                 $o['id'],
                 $o['zone'],
                 $o['host'],
-                $o['everything'] ? 'everything' : $o['urls'] . ' URL(s)',
+                $o['everything'] ? 'everything' : $o['urls'] . ' URL(s)' . ($o['prefixes'] > 0 ? ', ' . $o['prefixes'] . ' prefix(es)' : ''),
                 $o['status'],
                 (string) $o['error'],
             ], $outcomes)

@@ -672,6 +672,7 @@ final class Purger
             'status' => (string) $row->status,
             'everything' => (bool) $row->everything,
             'urls' => count((array) json_decode((string) $row->urls, true)),
+            'prefixes' => count((array) json_decode((string) ($row->prefixes ?? ''), true)),
             'error' => $row->cf_error !== null ? (string) $row->cf_error : null,
         ])->all();
     }

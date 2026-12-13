@@ -4,6 +4,7 @@
 
 ```sh
 php artisan cloudflare:purge --url=/news/ --url=https://example.com/feed.xml
+php artisan cloudflare:purge --prefix=/water-filters/   # the category, its facets and ?page=... variants
 php artisan cloudflare:purge --doc=12
 php artisan cloudflare:purge --all            # every mapped zone; add --host=shop.example.com for one
 php artisan cloudflare:status                 # token, zone map, queue, recent purges (--check probes the token)

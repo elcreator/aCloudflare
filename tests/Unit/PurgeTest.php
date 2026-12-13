@@ -184,6 +184,17 @@ it('purges prefixes after the URLs, with no scheme or query, the site root as it
         ->and(array_column($purged, 'prefixes', 'host'))->toBe(['example.com' => ['example.com/shop/toys/'], 'www.example.com' => ['www.example.com/shop/']]);
 });
 
+it('purges a prefix from cloudflare:purge --prefix', function () {
+    acfPurger([acfCfOk([])], $history);
+    $command = new \Elcreator\aCloudflare\Console\PurgeCommand();
+    $command->setLaravel($this->app);
+    $code = $command->run(new \Symfony\Component\Console\Input\ArrayInput(['--prefix' => ['/water-filters/']]), $out = new \Symfony\Component\Console\Output\BufferedOutput());
+
+    expect($code)->toBe(0)
+        ->and(acfBody($history[0]))->toBe(['prefixes' => ['example.com/water-filters/']])
+        ->and($out->fetch())->toContain('0 URL(s), 1 prefix(es)');
+});
+
 it('sends prefixes alone without purging everything, and escalates past purge.prefix_requests', function () {
     config(['cms.settings.aCloudflare.purge' => ['window' => 0, 'prefix_requests' => 1]]);
     $purger = acfPurger([acfCfOk([]), acfCfOk([])], $history);

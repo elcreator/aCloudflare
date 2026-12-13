@@ -37,7 +37,7 @@ return [
 
     'listener_failed' => 'aCloudflare could not work out what to purge (:method): :error',
 
-    'cli_purge_usage' => 'Give exactly one of --url=..., --doc=ID or --all.',
+    'cli_purge_usage' => 'Give exactly one of --url=... / --prefix=..., --doc=ID or --all.',
     'cli_doc_no_url' => 'No URL could be built for document :id.',
     'cli_nothing_purged' => 'Nothing was purged: no URL maps to a Cloudflare zone (see the event log).',
     'cli_no_token' => 'not configured',
