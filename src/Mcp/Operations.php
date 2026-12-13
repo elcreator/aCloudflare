@@ -139,6 +139,7 @@ final class Operations
                 'length' => $z['length'],
                 'too_long' => $z['too_long'],
                 'mode' => $z['mode'],
+                'page_owners' => $z['page_owners'],
                 'not_cached' => array_map(static fn (array $r) => ['kind' => $r['kind'], 'value' => $r['value']], $z['not_cached']),
                 'suggested' => array_column($z['suggested'], 'value'),
                 'rules' => $z['rules'],

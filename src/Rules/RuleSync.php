@@ -99,7 +99,7 @@ class RuleSync
     /**
      * What apply() would send, per zone. No API call.
      *
-     * @return list<array{zone: string, hosts: list<string>, rules: list<array<string, mixed>>, expression: string, length: int, hash: string, sources: array<string, mixed>, mode: string, allow: list<string>|null, alternative: array<string, mixed>, bypass: array<string, list<string>>, removed: array<string, list<string>>, keep: list<string>, max_length: int, too_long: bool}>
+     * @return list<array{zone: string, hosts: list<string>, rules: list<array<string, mixed>>, expression: string, length: int, hash: string, sources: array<string, mixed>, mode: string, allow: list<string>|null, alternative: array<string, mixed>, page_owners: list<string>, bypass: array<string, list<string>>, removed: array<string, list<string>>, keep: list<string>, max_length: int, too_long: bool}>
      */
     public function preview(?string $zone = null): array
     {
@@ -114,6 +114,7 @@ class RuleSync
             }
 
             $collected = $registry->collect($id, $hosts);
+            $owners = $collected['page_owners'];
             $path = PathPlan::choose(
                 $this->builder(),
                 $hosts,
@@ -122,6 +123,7 @@ class RuleSync
                 static fn (int $limit) => $registry->pagePaths($limit),
                 Config::rulesPathMode(),
                 Config::rulesPagesLimit(),
+                $owners,
             );
             $rules = [$this->builder()->html($hosts, $collected, Config::rulesEdgeTtl(), $path['expression'])];
             $static = Config::rulesStatic();
@@ -141,6 +143,7 @@ class RuleSync
                 'mode' => $path['mode'],
                 'allow' => $path['allow'],
                 'alternative' => $path['alternative'],
+                'page_owners' => $owners,
                 'bypass' => ['paths' => $collected['paths'], 'cookies' => $collected['cookies'], 'query_params' => $collected['query_params']],
                 'removed' => $collected['removed'],
                 'keep' => $collected['keep'],

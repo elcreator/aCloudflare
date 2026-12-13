@@ -383,6 +383,7 @@ final class Dashboard
                 'too_long' => $plan['too_long'],
                 'mode' => $plan['mode'],
                 'alternative' => $plan['alternative'],
+                'page_owners' => $plan['page_owners'] ?? [],
                 'rules' => $plan['rules'],
                 'sources' => $plan['sources'],
                 'active' => is_array($applied) && ($applied['active'] ?? false) === true,

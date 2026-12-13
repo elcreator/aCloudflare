@@ -69,7 +69,7 @@ class BypassRegistry
      * already applied to the merged lists (`sources` still show everything each source asked for).
      *
      * @param list<string> $hosts
-     * @return array{paths: list<string>, cookies: list<string>, query_params: list<string>, sources: array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>, removed: array{paths: list<string>, cookies: list<string>, query_params: list<string>}, keep: list<string>}
+     * @return array{paths: list<string>, cookies: list<string>, query_params: list<string>, sources: array<string, array{paths: list<string>, cookies: list<string>, query_params: list<string>}>, removed: array{paths: list<string>, cookies: list<string>, query_params: list<string>}, keep: list<string>, page_owners: list<string>}
      */
     public function collect(?string $zone = null, array $hosts = []): array
     {
@@ -83,6 +83,9 @@ class BypassRegistry
             $sources[$name] = $entries;
         }
 
+        // packages serving front-end pages that are not documents: a rule listing documents misses them
+        $owners = $this->adapters->pageOwners();
+
         foreach (Purger::dispatch(self::EVENT, ['zone' => $zone, 'hosts' => $hosts]) as $index => $answer) {
             if (!is_array($answer)) {
                 continue;
@@ -90,6 +93,10 @@ class BypassRegistry
 
             $name = is_string($answer['source'] ?? null) && trim($answer['source']) !== '' ? 'event:' . trim($answer['source']) : 'event:' . $index;
             $sources[$name] = self::merge($sources[$name] ?? null, $answer);
+
+            if (($answer['pages'] ?? false) === true) {
+                $owners[] = $name;
+            }
         }
 
         $sources['user'] = self::user();
@@ -132,7 +139,7 @@ class BypassRegistry
             $keep = $languages->expand($keep);
         }
 
-        return $applied['bypass'] + ['sources' => $clean, 'removed' => $applied['removed'], 'keep' => $keep];
+        return $applied['bypass'] + ['sources' => $clean, 'removed' => $applied['removed'], 'keep' => $keep, 'page_owners' => array_values(array_unique($owners))];
     }
 
     private function languages(): ?Languages
@@ -254,17 +261,8 @@ class BypassRegistry
             return $this->suggested;
         }
 
-        $found = [];
-
         try {
-            if ($this->documentPaths !== null) {
-                foreach (($this->documentPaths)() as $item) {
-                    $item = is_array($item) ? $item : ['path' => (string) $item];
-                    $found[] = ['id' => (int) ($item['id'] ?? 0), 'title' => (string) ($item['title'] ?? ''), 'path' => (string) ($item['path'] ?? ''), 'reason' => (string) ($item['reason'] ?? 'evo_uncached')];
-                }
-            } elseif (Config::rulesDocuments()) {
-                $found = $this->scanUncached(Config::rulesDocumentsLimit());
-            }
+            $found = $this->documentPaths !== null || Config::rulesDocuments() ? $this->uncached() : [];
         } catch (\Throwable) {
             $found = [];
         }
@@ -352,19 +350,47 @@ class BypassRegistry
             return;
         }
 
+        if ($ruleLive && Config::rulesDocuments()) {
+            try {
+                // not suggestions(): a failed scan must leave the copy for the next run, not copy nothing
+                $found = $this->uncached();
+                $paths = array_values(array_filter(array_map(static fn (array $item) => self::normalize('paths', $item['path']), $found)));
+
+                if ($paths !== []) {
+                    $user = self::user();
+                    $user['paths'] = [...$user['paths'], ...$paths];
+                    self::saveUser($user);
+                }
+            } catch (\Throwable) {
+                return;
+            }
+        }
+
+        // marked only once the copy is saved
         State::put(self::STATE_DOCUMENTS_MIGRATED, date(DATE_ATOM));
+    }
 
-        if (!$ruleLive || !Config::rulesDocuments()) {
-            return;
+
+
+    /**
+     * The scan (or its test seam); throws when it cannot read.
+     *
+     * @return list<array{id: int, title: string, path: string, reason: string}>
+     */
+    private function uncached(): array
+    {
+        if ($this->documentPaths === null) {
+            return $this->scanUncached(Config::rulesDocumentsLimit());
         }
 
-        $paths = array_column($this->suggestions(), 'path');
+        $found = [];
 
-        if ($paths !== []) {
-            $user = self::user();
-            $user['paths'] = [...$user['paths'], ...$paths];
-            self::saveUser($user);
+        foreach (($this->documentPaths)() as $item) {
+            $item = is_array($item) ? $item : ['path' => (string) $item];
+            $found[] = ['id' => (int) ($item['id'] ?? 0), 'title' => (string) ($item['title'] ?? ''), 'path' => (string) ($item['path'] ?? ''), 'reason' => (string) ($item['reason'] ?? 'evo_uncached')];
         }
+
+        return $found;
     }
 
     /** @return list<array{id: int, title: string, path: string, reason: string}> */

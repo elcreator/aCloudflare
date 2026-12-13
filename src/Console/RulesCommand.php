@@ -2,7 +2,9 @@
 
 namespace Elcreator\aCloudflare\Console;
 
+use Elcreator\aCloudflare\Manager\Dashboard;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Illuminate\Console\Command;
 
@@ -67,6 +69,7 @@ class RulesCommand extends Command
         }
 
         $state = RuleSync::state();
+        $suggestions = $sync->registry()->suggestions();
 
         foreach ($plans as $plan) {
             $applied = $state[$plan['zone']] ?? null;
@@ -74,6 +77,16 @@ class RulesCommand extends Command
             $this->line('  applied: ' . ($applied === null ? 'never' : (($applied['active'] ?? false) ? 'yes' : 'no') . ', ' . (($applied['hash'] ?? null) === $plan['hash'] ? 'current' : 'out of date')));
             $alt = $plan['alternative'];
             $this->line('  shape: ' . $plan['mode'] . ' (' . $alt['mode'] . ': ' . ($alt['length'] !== null ? $alt['length'] . ' chars' : $alt['note']) . ')');
+
+            if ($plan['mode'] === PathPlan::ALLOW && $plan['page_owners'] !== []) {
+                $this->warn('  ' . implode(', ', $plan['page_owners']) . ' serve pages that are not documents: this rule does not cache them');
+            }
+
+            $suggested = array_column(Dashboard::ruleParts($plan, $suggestions)['suggested'], 'value');
+
+            if ($suggested !== []) {
+                $this->warn('  cached, though Evo does not cache them (exclude on the Cache rules tab if they hold a form or a cart): ' . implode(' ', $suggested));
+            }
 
             if ($plan['too_long']) {
                 $this->error('  too long: ' . $plan['length'] . ' > ' . $plan['max_length'] . ' chars, apply refuses this zone');

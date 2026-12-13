@@ -30,9 +30,10 @@ final class PathPlan
      * @param array{paths: list<string>, cookies: list<string>, query_params: list<string>, keep?: list<string>} $collected
      * @param \Closure(): int $pageCount
      * @param \Closure(int): list<string> $pagePaths
+     * @param list<string> $pageOwners packages serving pages that are not documents: `auto` never lists pages then
      * @return array{mode: string, expression: string, length: int, allow: list<string>|null, alternative: array{mode: string, length: int|null, note: string|null}}
      */
-    public static function choose(CacheRuleBuilder $builder, array $hosts, array $collected, \Closure $pageCount, \Closure $pagePaths, string $mode, int $pagesLimit): array
+    public static function choose(CacheRuleBuilder $builder, array $hosts, array $collected, \Closure $pageCount, \Closure $pagePaths, string $mode, int $pagesLimit, array $pageOwners = []): array
     {
         $mode = in_array($mode, self::MODES, true) ? $mode : self::AUTO;
         $bypass = ['paths' => $collected['paths'] ?? [], 'cookies' => $collected['cookies'] ?? [], 'query_params' => $collected['query_params'] ?? []];
@@ -50,6 +51,10 @@ final class PathPlan
 
         if ($mode === self::DENY) {
             return $result(self::DENY, $deny, null, self::ALLOW, null, 'forced');
+        }
+
+        if ($mode === self::AUTO && $pageOwners !== []) {
+            return $result(self::DENY, $deny, null, self::ALLOW, null, 'package_pages');
         }
 
         $count = $pageCount();

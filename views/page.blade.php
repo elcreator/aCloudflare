@@ -325,7 +325,8 @@
         @foreach ($rules['zones'] as $zone)
             @php
                 $alt = $zone['alternative'];
-                $other = $alt['length'] !== null ? $t('rules_alt_length', ['length' => $alt['length']]) : $t('rules_alt_' . $alt['note']);
+                $owners = implode(', ', $zone['page_owners']);
+                $other = $alt['length'] !== null ? $t('rules_alt_length', ['length' => $alt['length']]) : $t('rules_alt_' . $alt['note'], ['packages' => $owners]);
             @endphp
             <div class="acf-card acf-wide" data-acf-rule-zone="{{ $zone['zone'] }}">
                 <h2>{{ $t('rules_zone', ['zone' => $zone['zone']]) }}</h2>
@@ -343,6 +344,9 @@
                 <p>{{ $zone['mode'] === 'allow'
                     ? $t('rules_mode_allow', ['count' => count($zone['cached']), 'length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other])
                     : $t('rules_mode_deny', ['length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other]) }}</p>
+                @if ($zone['mode'] === 'allow' && $owners !== '')
+                    <p class="acf-notice acf-error">{{ $t('rules_allow_package_pages', ['packages' => $owners]) }}</p>
+                @endif
 
                 <div class="acf-grid acf-rule-lists">
                     <div class="acf-rule-list" data-acf-rule-list>

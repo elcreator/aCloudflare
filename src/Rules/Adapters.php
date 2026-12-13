@@ -23,11 +23,12 @@ class Adapters
     {
     }
 
-    /** @return array<string, array{class: list<string>, paths?: list<string>, cookies?: list<string>, query_params?: list<string>}> */
+    /** @return array<string, array{class: list<string>, paths?: list<string>, cookies?: list<string>, query_params?: list<string>, pages?: bool}> */
     public function table(): array
     {
         return [
-            'sCommerce' => ['class' => [SCommerce::CLASS_NAME], 'paths' => ['/scommerce/*']],
+            // pages: serves front-end pages that are not documents (products)
+            'sCommerce' => ['class' => [SCommerce::CLASS_NAME], 'paths' => ['/scommerce/*'], 'pages' => true],
             // guess: class; prefix from config `aSocialAuth.routes.prefix` (default asocialauth)
             'aSocial' => ['class' => ['Elcreator\aSocial\aSocialServiceProvider', 'Elcreator\aSocialAuth\aSocialAuthServiceProvider'], 'paths' => ['/' . self::aSocialPrefix() . '/*']],
             'sMultisite' => ['class' => [ZoneMap::SMULTISITE], 'paths' => ['/_ms-run', '/_ms-sso', '/_ms-sso-logout', '/_ms-run-logout']],
@@ -67,6 +68,24 @@ class Adapters
         }
 
         return $found;
+    }
+
+    /**
+     * Installed packages that serve front-end pages which are not documents.
+     *
+     * @return list<string>
+     */
+    public function pageOwners(): array
+    {
+        $owners = [];
+
+        foreach ($this->table() as $name => $entry) {
+            if (($entry['pages'] ?? false) === true && $this->installed($entry['class'])) {
+                $owners[] = $name;
+            }
+        }
+
+        return $owners;
     }
 
     /** @param list<string> $classes */

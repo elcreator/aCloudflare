@@ -172,6 +172,8 @@ return [
     'rules_alt_longer' => 'more characters, there are too many pages',
     'rules_alt_too_many' => 'nothing: more published pages than rules.pages_limit',
     'rules_alt_no_pages' => 'nothing: no published pages',
+    'rules_alt_package_pages' => 'nothing: :packages serve pages that are not documents, a list of documents would leave them uncached',
+    'rules_allow_package_pages' => ':packages serve pages that are not documents (products): the rule lists documents only, so those pages are not cached. Set rules.path_mode to auto or deny.',
     'rules_too_long' => 'The expression has :length characters; Cloudflare accepts at most :max. It is not sent and the live rule stays as it was: take parts out below, or replace exact paths with a prefix ending in *.',
     'rules_cached_default' => 'Every anonymous GET request on these hosts, except what is listed under Not cached by CF. Saving a page purges that page.',
     'rules_cached_listed' => 'Only these :count paths. Anything else (package routes, addresses that are not pages) is not cached.',

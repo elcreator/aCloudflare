@@ -617,6 +617,78 @@ it('copies the old automatic document exclusions into the person\'s list once, a
     expect(BypassRegistry::user()['paths'])->toBe([]);
 });
 
+it('keeps the copy of the old document exclusions for the next run when the scan fails', function () {
+    State::put(RuleSync::STATE, ['zones' => [ACF_EZ1 => ['active' => true]]]);
+    $fail = true;
+    $docs = static function () use (&$fail) {
+        if ($fail) {
+            throw new RuntimeException('database gone');
+        }
+
+        return ['/cart/', '/checkout/'];
+    };
+
+    acfRuleSync([], $history, [ACF_EZ1], $docs)->preview();
+
+    expect(State::get(BypassRegistry::STATE_DOCUMENTS_MIGRATED))->toBeNull()
+        ->and(BypassRegistry::user()['paths'])->toBe([]);
+
+    $fail = false;
+    $plan = acfRuleSync([], $history, [ACF_EZ1], $docs)->preview()[0];
+
+    expect(State::get(BypassRegistry::STATE_DOCUMENTS_MIGRATED))->not->toBeNull()
+        ->and(BypassRegistry::user()['paths'])->toBe(['/cart/', '/checkout/'])
+        ->and($plan['bypass']['paths'])->toContain('/cart/')->toContain('/checkout/');
+});
+
+it('never lists pages in auto while a package serves pages that are not documents, and warns when forced', function () {
+    $builder = new CacheRuleBuilder();
+    $many = ['paths' => array_map(static fn ($i) => '/uncached-page-' . $i . '/', range(1, 40)), 'cookies' => [], 'query_params' => []];
+    $pages = static fn () => ['/', '/shop/'];
+
+    $auto = PathPlan::choose($builder, ['example.com'], $many, static fn () => 2, $pages, 'auto', 100, ['sCommerce']);
+    $forced = PathPlan::choose($builder, ['example.com'], $many, static fn () => 2, $pages, 'allow', 100, ['sCommerce']);
+
+    expect($auto['mode'])->toBe('deny')
+        ->and($auto['alternative']['note'])->toBe('package_pages')
+        ->and($forced['mode'])->toBe('allow');
+
+    $this->app->make('events')->listen(BypassRegistry::EVENT, fn () => ['source' => 'aShop', 'paths' => [], 'pages' => true]);
+    $plan = acfRuleSync([], $history, [ACF_EZ1], null, static fn ($class) => $class === 'Seiger\sCommerce\sCommerce')->preview()[0];
+
+    expect($plan['page_owners'])->toBe(['sCommerce', 'event:aShop'])
+        ->and($plan['mode'])->toBe('deny');
+
+    config(['cms.settings.aCloudflare.rules' => ['path_mode' => 'allow']]);
+    $sync = new RuleSync(
+        new Client('tok-rules', acfMockHandler([], $history)),
+        acfEdgeZones([ACF_EZ1]),
+        new BypassRegistry(new Adapters(static fn ($class) => $class === 'Seiger\sCommerce\sCommerce'), static fn () => [], null, false, static fn () => ['/', '/shop/']),
+        null,
+        acfEdgeTokens(),
+    );
+    \Illuminate\Container\Container::getInstance()->instance(RuleSync::class, $sync);
+
+    expect($sync->preview()[0]['mode'])->toBe('allow');
+
+    $command = new RulesCommand();
+    $command->setLaravel($this->app);
+    $command->run(new ArrayInput([]), $out = new BufferedOutput());
+
+    expect($out->fetch())->toContain('sCommerce, event:aShop serve pages that are not documents');
+});
+
+it('names the suggested pages the rule still caches in the console preview', function () {
+    acfRuleSync([], $history, [ACF_EZ1], static fn () => ['/cart/', '/login/']);
+    BypassRegistry::saveUser(['paths' => ['/login/'], 'cookies' => [], 'query_params' => []]);
+
+    $command = new RulesCommand();
+    $command->setLaravel($this->app);
+    $command->run(new ArrayInput([]), $out = new BufferedOutput());
+
+    expect($out->fetch())->toContain('though Evo does not cache them')->toContain(': /cart/')->not->toContain('/cart/ /login/');
+});
+
 it('flips a part with one click: (X) caches what was excluded, (+) excludes what was cached, and both undo', function () {
     acfRuleSync([], $history, [ACF_EZ1], static fn () => [], static fn ($c) => $c === 'Seiger\sCommerce\sCommerce');
     BypassRegistry::saveUser(['paths' => ['/cart/'], 'cookies' => [], 'query_params' => []]);

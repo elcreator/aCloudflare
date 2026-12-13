@@ -90,6 +90,11 @@ template scan flags) are listed on the Cache rules tab under "Pages Evo does not
 When a rule was already live before this change, the documents the old automatic exclusion listed were copied into the
 person's list once, so the live rule did not change on its own.
 
+Exclude every page that holds a form, a cart or anything else tied to a visitor's session. With the rule's edge TTL
+Cloudflare caches the page and strips its `Set-Cookie`, so a visitor without a session gets no session cookie from it,
+and a form's CSRF token in the cached copy matches nobody: the first submit fails. `cloudflare:rules` names the
+suggested pages that are still cached.
+
 The tab shows two lists, **Cached by CF** and **Not cached by CF**. Every part of the rule (a path, a cookie, a query
 parameter) has a button: (✕) takes it out of the expression, (+) adds one. Taking out a part another source added
 (a package, the core) is remembered as an override in acf_state `rules_overrides` and listed under "Taken out by you",
@@ -101,7 +106,8 @@ The rule takes the shorter of two shapes (`rules.path_mode`, default `auto`):
 - `deny` lists what is not cached; every other path on the hosts is cached.
 - `allow` lists every published page that is cached (excluded pages left out); anything else, such as package routes
   or addresses that are not pages, is not cached. A page that appears, goes or moves re-syncs a live listing rule
-  through the queue; editing a page does not.
+  through the queue; editing a page does not. `auto` never lists pages while a package serves pages that are not
+  documents (sCommerce products, or a `CollectBypass` listener answering `pages: true`): those would go uncached.
 
 Exact paths share one `in {...}` set, so each costs its own length plus three characters. Listing pages is considered
 only up to `rules.pages_limit` published documents, and not built at all when four characters a page could not beat
