@@ -265,7 +265,13 @@ it('shows what the site sees, before and after the override', function () {
         'would_be' => ['ip' => '203.0.113.9', 'scheme' => 'https'],
     ])
         ->and($applied)->toMatchArray(['applied' => true, 'peer' => '172.70.1.2', 'peer_is_cloudflare' => true, 'ip' => '203.0.113.9', 'scheme' => 'https'])
-        ->and($direct)->toMatchArray(['peer_is_cloudflare' => false, 'ip' => '198.51.100.7', 'would_be' => ['ip' => '198.51.100.7', 'scheme' => 'http']])
+        ->and($direct)->toMatchArray(['peer_is_cloudflare' => false, 'upstream' => false, 'ip' => '198.51.100.7', 'would_be' => ['ip' => '198.51.100.7', 'scheme' => 'http']])
+        ->and($raw['upstream'])->toBeFalse()
+        ->and($applied['upstream'])->toBeFalse()
+        // nginx real_ip already ran: the peer is the visitor the header names.
+        ->and(WhatSiteSees::report(acfCfServer(['REMOTE_ADDR' => '203.0.113.9']), $this->ranges, false))
+        ->toMatchArray(['peer_is_cloudflare' => false, 'upstream' => true])
+        ->and(WhatSiteSees::report(acfCfServer(['REMOTE_ADDR' => '198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '']), $this->ranges, false)['upstream'])->toBeFalse()
         ->and(WhatSiteSees::current())->toHaveKeys(['ranges_source', 'ranges_updated', 'worker_mode']);
 });
 

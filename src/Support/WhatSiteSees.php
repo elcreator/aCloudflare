@@ -21,7 +21,7 @@ final class WhatSiteSees
     /**
      * @param array<string, mixed> $server
      * @param list<string> $ranges
-     * @return array{enabled: bool, applied: bool, peer: string, peer_is_cloudflare: bool, header: string,
+     * @return array{enabled: bool, applied: bool, peer: string, peer_is_cloudflare: bool, upstream: bool, header: string,
      *     visitor_scheme: string, ip: string, scheme: string, would_be: array{ip: string, scheme: string},
      *     worker_mode: bool}
      */
@@ -30,13 +30,18 @@ final class WhatSiteSees
         $applied = isset($server[EdgeEnvironment::PEER]);
         $peer = (string) ($applied ? $server[EdgeEnvironment::PEER] : ($server['REMOTE_ADDR'] ?? ''));
         $preview = $applied ? $server : EdgeEnvironment::apply($server, $ranges);
+        $peerIsCloudflare = EdgeEnvironment::inRanges($peer, $ranges);
+        $header = (string) ($server['HTTP_CF_CONNECTING_IP'] ?? '');
 
         return [
             'enabled' => $enabled,
             'applied' => $applied,
             'peer' => $peer,
-            'peer_is_cloudflare' => EdgeEnvironment::inRanges($peer, $ranges),
-            'header' => (string) ($server['HTTP_CF_CONNECTING_IP'] ?? ''),
+            'peer_is_cloudflare' => $peerIsCloudflare,
+            // nginx real_ip (or another proxy) already put the visitor in REMOTE_ADDR: the peer is
+            // the visitor, so "not Cloudflare" does not mean the request bypassed Cloudflare.
+            'upstream' => !$applied && !$peerIsCloudflare && $header !== '' && $header === (string) ($server['REMOTE_ADDR'] ?? ''),
+            'header' => $header,
             'visitor_scheme' => (string) EdgeEnvironment::visitorScheme($server),
             'ip' => (string) ($server['REMOTE_ADDR'] ?? ''),
             'scheme' => EdgeEnvironment::scheme($server),

@@ -436,7 +436,19 @@ it('names the core additions that would retire a workaround, by detection', func
         ->and($core['core_6']['status'])->toBe('ok')
         ->and($core['core_4']['status'])->toBe('ok')
         ->and($core['core_1']['status'])->toBe('info')
-        ->and($core['core_7']['text'])->toContain('OnWebPageHeaders')->toContain('#7');
+        ->and($core['core_7']['text'])->toBe('Evolution CMS 3.5.12 does not have a response-headers hook (OnWebPageHeaders) yet: edge caching is set by Cloudflare rules instead of headers sent by the site.')
+        ->and($core['core_6']['text'])->toBe('Evolution CMS 3.5.12 has a menu-order event (OnDocSort).')
+        ->and($core->pluck('text')->implode(' '))->not->toContain('origin_core_')->not->toContain('#');
+});
+
+it('names the core as the manager menu does: a release by number, a branch by its commit', function () {
+    $commit = '19a56e6' . str_repeat('0', 33);
+
+    expect(OriginCheck::coreLabel(['version' => '3.6.1', 'branch' => 'Evolution CMS']))->toBe('Evolution CMS 3.6.1')
+        ->and(OriginCheck::coreLabel(['version' => '3.6.1', 'branch' => 'Evolution CMS', 'ref' => '3.6.x', 'commit' => $commit]))->toBe('Evolution CMS 3.6.x @19a56e6')
+        // A short or missing commit falls back to the number, as the menu does.
+        ->and(OriginCheck::coreLabel(['version' => '3.6.1', 'ref' => '3.6.x', 'commit' => '19a56e6']))->toBe('Evolution CMS 3.6.1')
+        ->and(OriginCheck::coreLabel([]))->toBe('Evolution CMS ?');
 });
 
 it('fetches the site through the edge without the token and reports cookies, mixed content, https and www', function () {
@@ -540,6 +552,8 @@ it('has an English text for every doctor and origin key, literal or built', func
         ...array_map(static fn ($s) => 'doctor_status_' . $s, ['ok', 'warn', 'bad', 'info', 'unknown', 'unavailable']),
         ...array_map(static fn ($r) => 'doctor_reason_' . $r, ['uncached', 'csrf', 'redirect']),
         ...array_map(static fn ($r) => 'doctor_invalid_' . $r, ['key', 'zone', 'unchecked']),
+        ...array_map(static fn ($n) => 'origin_core_feature_' . $n, [1, ...array_keys(OriginCheck::CORE_EVENTS)]),
+        ...array_map(static fn ($n) => 'origin_core_without_' . $n, [1, ...array_keys(OriginCheck::CORE_EVENTS)]),
     ];
     // 'origin_pull' is a Cloudflare SSL value, not a text.
     $keys = array_diff(array_unique([...$literal[1], ...$built]), ['origin_pull']);

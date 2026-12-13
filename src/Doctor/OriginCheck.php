@@ -252,7 +252,7 @@ class OriginCheck
             !$site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'warn', 'origin_realip_suggest', ['peer' => $site['peer']], 'nginx'),
             // On, from Cloudflare, yet not applied: the early hook did not run for this request (worker mode, opcache of an old toggle).
             $site['enabled'] && $site['peer_is_cloudflare'] => self::item('realip', 'bad', 'origin_realip_not_applied', ['peer' => $site['peer']], 'nginx'),
-            self::visible($site) => self::item('realip', 'ok', 'origin_realip_upstream', ['ip' => $site['ip']]),
+            $site['upstream'] => self::item('realip', 'ok', 'origin_realip_upstream', ['ip' => $site['ip']]),
             $site['enabled'] => self::item('realip', 'info', 'origin_realip_not_proxied'),
             default => self::item('realip', 'info', 'origin_realip_off'),
         };
@@ -272,7 +272,7 @@ class OriginCheck
             return self::item('throttle', 'info', $on ? 'origin_throttle_on' : 'origin_throttle_wait');
         }
 
-        $visible = ($site['enabled'] && $site['applied']) || self::visible($site);
+        $visible = ($site['enabled'] && $site['applied']) || $site['upstream'];
 
         return match (true) {
             $on && $visible => self::item('throttle', 'ok', 'origin_throttle_on'),
@@ -323,17 +323,6 @@ class OriginCheck
     }
 
     /**
-     * Nginx `real_ip` (or another proxy) already put the visitor in REMOTE_ADDR: the header
-     * Cloudflare sent equals the address the site sees.
-     *
-     * @param array<string, mixed> $site
-     */
-    private static function visible(array $site): bool
-    {
-        return $site['header'] !== '' && $site['header'] === $site['ip'] && !$site['peer_is_cloudflare'];
-    }
-
-    /**
      * Each workaround with the core addition that would retire it, by feature detection: no
      * version numbers are promised for additions that have not landed.
      *
@@ -360,10 +349,10 @@ class OriginCheck
         $items = [];
 
         foreach ($present as $number => $has) {
-            $name = $number === 1 ? 'TrustedProxies' : self::CORE_EVENTS[$number];
+            $replace = ['core' => $version, 'feature' => Lang::get(sprintf('origin_core_feature_%d', $number))];
             $items[] = $has
-                ? self::item('core_' . $number, 'ok', 'origin_core_has', ['number' => $number, 'name' => $name, 'version' => $version])
-                : self::item('core_' . $number, 'info', 'origin_core_missing', ['number' => $number, 'name' => $name, 'version' => $version]);
+                ? self::item('core_' . $number, 'ok', 'origin_core_has', $replace)
+                : self::item('core_' . $number, 'info', 'origin_core_missing', $replace + ['without' => Lang::get(sprintf('origin_core_without_%d', $number))]);
         }
 
         return $items;
@@ -372,10 +361,27 @@ class OriginCheck
     private static function coreVersion(): string
     {
         try {
-            return function_exists('evo') ? (string) (evo()->getVersionData('version') ?? '?') : '?';
+            return self::coreLabel(function_exists('evo') ? (array) evo()->getVersionData() : []);
         } catch (\Throwable) {
-            return '?';
+            return self::coreLabel([]);
         }
+    }
+
+    /**
+     * The installed core named as the manager's top menu names it: a release shows its number; a
+     * site on a branch (make:site records `ref` and `commit`) shows the branch and short commit,
+     * because the number in its version file belongs to the next release.
+     *
+     * @param array<string, mixed> $data evo()->getVersionData() without an argument
+     */
+    public static function coreLabel(array $data): string
+    {
+        $branch = is_string($data['branch'] ?? null) && $data['branch'] !== '' ? $data['branch'] : 'Evolution CMS';
+        $ref = is_string($data['ref'] ?? null) ? $data['ref'] : '';
+        $commit = is_string($data['commit'] ?? null) ? $data['commit'] : '';
+        $version = is_string($data['version'] ?? null) && $data['version'] !== '' ? $data['version'] : '?';
+
+        return $branch . ' ' . ($ref !== '' && preg_match('/^[0-9a-f]{40}$/D', $commit) ? $ref . ' @' . substr($commit, 0, 7) : $version);
     }
 
     /** @return list<array{key: string, status: string, text: string}> */

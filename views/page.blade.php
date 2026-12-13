@@ -209,7 +209,17 @@
             <h2>{{ $t('page_site_sees') }}</h2>
             <dl>
                 <dt>{{ $t('page_peer') }}</dt>
-                <dd><code>{{ $site['peer'] ?? '' }}</code> <span class="acf-badge acf-{{ !empty($site['peer_is_cloudflare']) ? 'yes' : 'no' }}">{{ !empty($site['peer_is_cloudflare']) ? 'Cloudflare' : $t('page_not_cloudflare') }}</span></dd>
+                <dd><code>{{ $site['peer'] ?? '' }}</code>
+                    @if (!empty($site['peer_is_cloudflare']))
+                        <span class="acf-badge acf-yes">Cloudflare</span>
+                    @elseif (!empty($site['upstream']))
+                        <span class="acf-badge acf-yes">{{ $t('page_peer_upstream') }}</span>
+                    @elseif (($site['header'] ?? '') !== '')
+                        <span class="acf-badge acf-unknown">{{ $t('page_peer_proxy') }}</span>
+                    @else
+                        <span class="acf-badge">{{ $t('page_not_cloudflare') }}</span>
+                    @endif
+                </dd>
                 <dt>CF-Connecting-IP</dt>
                 <dd><code>{{ ($site['header'] ?? '') !== '' ? $site['header'] : '-' }}</code></dd>
                 <dt>{{ $t('page_ip') }}</dt>
@@ -230,6 +240,8 @@
             </div>
             @if (empty($site['enabled']) && !empty($site['peer_is_cloudflare']))
                 <p class="acf-notice">{{ $t('page_realip_suggest') }}</p>
+            @elseif (!empty($site['upstream']))
+                <p class="acf-muted">{{ $t('page_realip_upstream') }}</p>
             @endif
         </div>
 

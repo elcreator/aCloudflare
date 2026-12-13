@@ -176,6 +176,27 @@ it('shows a read-only page to a manager who may only look', function () {
         ->toContain('data-acf-realip');
 });
 
+it('labels the connecting address by what it means, not just Cloudflare or not', function (array $server, string $badge) {
+    acfViews($this->app);
+    $saved = $_SERVER;
+    unset($_SERVER['HTTP_CF_CONNECTING_IP'], $_SERVER['CF_PEER_ADDR']);
+    $_SERVER = $server + $_SERVER;
+
+    try {
+        $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+    } finally {
+        $_SERVER = $saved;
+    }
+
+    expect($html)->toContain($badge)
+        ->not->toMatch('/acf-badge acf-no">[^<]*Cloudflare/');
+})->with([
+    'cloudflare peer' => [['REMOTE_ADDR' => '172.70.1.2', 'HTTP_CF_CONNECTING_IP' => '203.0.113.9'], 'acf-badge acf-yes">Cloudflare'],
+    'nginx real_ip' => [['REMOTE_ADDR' => '203.0.113.9', 'HTTP_CF_CONNECTING_IP' => '203.0.113.9'], 'visitor, already set by the web server'],
+    'proxy or forged header' => [['REMOTE_ADDR' => '198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '203.0.113.9'], 'acf-badge acf-unknown">not Cloudflare: another proxy'],
+    'direct' => [['REMOTE_ADDR' => '198.51.100.7'], '<span class="acf-badge">not through Cloudflare'],
+]);
+
 it('warns that a token in .env shadows a saved one, and hides the form without a token file', function () {
     acfViews($this->app);
     $env = new TokenStore($this->dir . '/none.env', '', $this->dir . '/www', $this->dir . '/www/core/', static fn () => ACF_TOKEN);
