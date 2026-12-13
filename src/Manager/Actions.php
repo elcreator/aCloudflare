@@ -419,6 +419,10 @@ final class Actions
             throw ActionException::invalid(['value' => Lang::get('rules_bypass_invalid', ['value' => '?'])]);
         }
 
+        if ($op === 'cache' && BypassRegistry::locked($kind, $value)) {
+            throw ActionException::invalid(['value' => Lang::get('rules_part_core', ['value' => $value])]);
+        }
+
         $user = BypassRegistry::user();
         $overrides = Overrides::get();
         $slot = $kind === 'paths' ? 'cache' : $kind;

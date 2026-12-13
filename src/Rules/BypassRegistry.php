@@ -5,6 +5,7 @@ namespace Elcreator\aCloudflare\Rules;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\State;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -133,7 +134,19 @@ class BypassRegistry
         }
 
         $applied = Overrides::apply($merged, Overrides::get());
-        $keep = $applied['keep'];
+
+        // the manager, the installer and the session cookies stay excluded whatever was overridden
+        foreach (self::KINDS as $kind) {
+            $back = array_values(array_filter($applied['removed'][$kind], static fn (string $value) => self::locked($kind, $value)));
+
+            if ($back !== []) {
+                $applied['bypass'][$kind] = [...$applied['bypass'][$kind], ...$back];
+                sort($applied['bypass'][$kind]);
+                $applied['removed'][$kind] = array_values(array_diff($applied['removed'][$kind], $back));
+            }
+        }
+
+        $keep = array_values(array_filter($applied['keep'], static fn (string $path) => !self::locked('paths', $path)));
 
         if ($keep !== [] && ($languages = $this->languages()) !== null) {
             $keep = $languages->expand($keep);
@@ -166,7 +179,26 @@ class BypassRegistry
             }
         }
 
-        return ['paths' => ['/manager*', '/install*'], 'cookies' => $cookies, 'query_params' => []];
+        // exact or below, so /installation-kit/ or /managers/ stay pages like any other
+        $manager = Paths::managerUri();
+        $install = Paths::baseUri() . 'install';
+
+        return ['paths' => [$manager, $manager . '/*', $install, $install . '/*'], 'cookies' => $cookies, 'query_params' => []];
+    }
+
+    /**
+     * A part of the core exclusions, or a path under one: never cached, whatever a person overrides.
+     * A cached manager login page or session page would hand every visitor the same CSRF token.
+     */
+    public static function locked(string $kind, string $value): bool
+    {
+        foreach (self::core()[$kind] ?? [] as $entry) {
+            if ($kind === 'paths' ? CacheRuleBuilder::covers($entry, rtrim($value, '*')) || $entry === $value : $entry === $value) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array{paths: list<string>, cookies: list<string>, query_params: list<string>} */

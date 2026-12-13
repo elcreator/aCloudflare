@@ -309,7 +309,8 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   and `http_ratelimit` (`acloudflare_login_rate`). The skip rule always goes first when third-party paths exist (also
   with no template: it exempts them from "I'm Under Attack") and takes **paths only** from bypass sources other than
   core/marketing/documents/user (never one inside or covering `/manager/`, never cookies or query strings). The
-  manager is matched as `path eq "/manager" or starts_with(path, "/manager/")` (a bare prefix would hit /management).
+  manager is matched as `path eq "/manager" or starts_with(path, "/manager/")` (a bare prefix would hit /management);
+  the folder is `MGR_DIR` under the base URL (`Support\Paths::managerUri()`), never a literal `/manager`.
   Hosts from `RuleSync::zoneHosts()`; the rate-limit rule is zone-wide, `POST` + path `eq "/manager/"` (login.tpl posts
   `?a=0`; other manager forms post to index.php). State
   `waf_templates.zones[<id>]` = `{hash (null after a failed phase), refs, foreign_ratelimit, error, applied_at}`.

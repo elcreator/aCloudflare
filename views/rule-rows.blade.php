@@ -14,7 +14,9 @@
                 </td>
                 <td><span class="acf-badge acf-{{ $cached ? 'yes' : 'no' }}">{{ $cached ? $t('rules_cached') : $t('rules_not_cached') }}</span></td>
                 <td>
-                    @if ($manage)
+                    @if (!empty($row['locked']))
+                        <span class="acf-muted" title="{{ $t('rules_part_locked') }}">{{ $t('rules_part_locked_short') }}</span>
+                    @elseif ($manage)
                         <button type="button" class="acf-btn acf-part" data-acf-post="rules/part"
                                 data-acf-data="{{ json_encode(['op' => $row['op'], 'kind' => $row['kind'], 'value' => $row['value']]) }}"
                                 title="{{ $t('rules_part_' . $row['op']) }}" aria-label="{{ $t('rules_part_' . $row['op']) }}">{{ $row['in_rule'] ? '✕' : '+' }}</button>

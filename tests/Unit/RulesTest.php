@@ -6,6 +6,8 @@ use Elcreator\aCloudflare\Console\RulesCommand;
 use Elcreator\aCloudflare\Edge\EdgeService;
 use Elcreator\aCloudflare\Http\Controllers\ApiController;
 use Elcreator\aCloudflare\Manager\ActionException;
+use Elcreator\aCloudflare\Manager\Actions;
+use Elcreator\aCloudflare\Manager\Dashboard;
 use Elcreator\aCloudflare\Mcp\Operations;
 use Elcreator\aCloudflare\Queue\Jobs;
 use Elcreator\aCloudflare\Rules\Adapters;
@@ -16,6 +18,8 @@ use Elcreator\aCloudflare\Rules\Overrides;
 use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Elcreator\aCloudflare\Rules\RuleSyncJob;
+use Elcreator\aCloudflare\Security\WafTemplates;
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
@@ -83,13 +87,13 @@ it('builds the expression from the core, marketing, adapters, listeners and the 
     expect($plan['zone'])->toBe(ACF_EZ1)
         ->and($plan['hosts'])->toBe(['example.com', 'shop.example.org', 'www.example.com', 'www.shop.example.org'])
         ->and($expression)->toStartWith('(http.request.method eq "GET" and http.host in {"example.com" "shop.example.org" "www.example.com" "www.shop.example.org"} and not (')
-        ->and($expression)->toContain('starts_with(http.request.uri.path, "/manager")')
-        ->and($expression)->toContain('starts_with(http.request.uri.path, "/install")')
+        ->and($expression)->toContain('starts_with(http.request.uri.path, "/manager/")')->toContain('"/manager"')
+        ->and($expression)->toContain('starts_with(http.request.uri.path, "/install/")')
         ->and($expression)->toContain('http.cookie contains "evo_session"')
         ->and($expression)->toContain('http.cookie contains "modx_remember_manager"')
         ->and($expression)->toContain('http.request.uri.query contains "utm_"')
         ->and($expression)->toContain('http.request.uri.query contains "gclid="')
-        ->and($expression)->toContain('http.request.uri.path in {"/_ms-run" "/_ms-run-logout" "/_ms-sso" "/_ms-sso-logout"}')
+        ->and($expression)->toContain('http.request.uri.path in {"/_ms-run" "/_ms-run-logout" "/_ms-sso" "/_ms-sso-logout" "/install" "/manager"}')
         ->and($expression)->toContain('starts_with(http.request.uri.path, "/afina/webhooks/")')
         ->and($expression)->not->toContain('/ads.txt')
         ->and($expression)->not->toContain('/api/form.json')
@@ -144,7 +148,7 @@ it('suggests documents that are not text/html or not cacheable, and lists publis
     $merged = $registry->collect();
 
     expect($merged['sources'])->not->toHaveKey('documents')
-        ->and($merged['paths'])->toBe(['/install*', '/manager*'])
+        ->and($merged['paths'])->toBe(['/install', '/install/*', '/manager', '/manager/*'])
         ->and($registry->suggestions())->toBe([
             ['path' => '/ads.txt', 'id' => 2, 'title' => 'Ads', 'reason' => 'not_html'],
             ['path' => '/form/', 'id' => 3, 'title' => 'Form', 'reason' => 'evo_uncached'],
@@ -223,11 +227,11 @@ it('excludes the language twins of the person\'s list, but not package routes, a
     $expression = (new CacheRuleBuilder())->expression(['example.com'], $merged);
 
     expect($merged['sources']['user']['paths'])->toBe(['/en/thank-you/', '/thank-you/'])
-        ->and($merged['sources']['core']['paths'])->toBe(['/install*', '/manager*'])
+        ->and($merged['sources']['core']['paths'])->toBe(['/install', '/install/*', '/manager', '/manager/*'])
         ->and($merged['sources']['sCommerce']['paths'])->toBe(['/scommerce/*'])
         ->and($merged['sources']['event:aFina']['paths'])->toBe(['/afina/webhooks/*'])
         ->and(BypassRegistry::user()['paths'])->toBe(['/thank-you/'])
-        ->and($expression)->toContain('http.request.uri.path in {"/en/thank-you/" "/thank-you/"}')
+        ->and($expression)->toContain('http.request.uri.path in {"/en/thank-you/" "/install" "/manager" "/thank-you/"}')
         ->and($expression)->not->toContain('/en/manager')
         ->and($expression)->not->toContain('/en/scommerce/')
         ->and($registry->pagePaths(10))->toBe(['/', '/en/', '/en/shop/', '/shop/']);
@@ -565,16 +569,17 @@ it('sends whichever shape is shorter, never builds the page list when it cannot 
 });
 
 it('takes out the parts a person overrode, whichever source added them', function () {
-    Overrides::put(['cache' => ['/scommerce/*', '/api/open'], 'cookies' => ['modx_remember_manager'], 'query_params' => ['gclid']]);
+    Overrides::put(['cache' => ['/scommerce/*', '/api/open'], 'cookies' => ['sc_cart'], 'query_params' => ['gclid']]);
+    $this->app->make('events')->listen(BypassRegistry::EVENT, fn () => ['source' => 'aShop', 'cookies' => ['sc_cart']]);
     $registry = new BypassRegistry(new Adapters(static fn ($c) => in_array($c, ['Seiger\sCommerce\sCommerce', 'Seiger\sApi\sApi'], true)), static fn () => [], null, false);
     $merged = $registry->collect();
     $expression = (new CacheRuleBuilder())->expression(['example.com'], $merged, null, $merged['keep']);
 
     expect($merged['paths'])->not->toContain('/scommerce/*')
         ->and($merged['paths'])->toContain('/api/*')
-        ->and($merged['cookies'])->not->toContain('modx_remember_manager')
+        ->and($merged['cookies'])->not->toContain('sc_cart')->toContain('modx_remember_manager')
         ->and($merged['query_params'])->toBe(['utm_*'])
-        ->and($merged['removed'])->toBe(['paths' => ['/scommerce/*'], 'cookies' => ['modx_remember_manager'], 'query_params' => ['gclid']])
+        ->and($merged['removed'])->toBe(['paths' => ['/scommerce/*'], 'cookies' => ['sc_cart'], 'query_params' => ['gclid']])
         ->and($merged['keep'])->toBe(['/api/open'])
         ->and($merged['sources']['sCommerce']['paths'])->toBe(['/scommerce/*'])
         ->and($expression)->toContain('(http.request.uri.path eq "/api/open" or not (')
@@ -678,6 +683,54 @@ it('never lists pages in auto while a package serves pages that are not document
     expect($out->fetch())->toContain('sCommerce, event:aShop serve pages that are not documents');
 });
 
+it('never lets the manager, the installer or a session cookie be cached, whatever was overridden', function () {
+    Overrides::put(['cache' => ['/manager/*', '/manager/', '/install/index.php', '/blog/'], 'cookies' => ['evo_session', 'shop_cart'], 'query_params' => []]);
+    $merged = (new BypassRegistry(new Adapters(static fn () => false), static fn () => []))->collect();
+
+    expect($merged['paths'])->toContain('/manager/*')->toContain('/install/*')->toContain('/manager')
+        ->and($merged['cookies'])->toContain('evo_session')
+        ->and($merged['removed']['paths'])->toBe([])
+        ->and($merged['removed']['cookies'])->toBe([])
+        ->and($merged['keep'])->toBe(['/blog/'])
+        ->and(BypassRegistry::locked('paths', '/manager/index.php'))->toBeTrue()
+        ->and(BypassRegistry::locked('paths', '/managers-club/'))->toBeFalse()
+        ->and(BypassRegistry::locked('paths', '/installation-kit/'))->toBeFalse()
+        ->and(BypassRegistry::locked('paths', '/manager'))->toBeTrue()
+        ->and(BypassRegistry::locked('paths', '/blog/'))->toBeFalse()
+        ->and(BypassRegistry::locked('cookies', 'modx_remember_manager'))->toBeTrue();
+
+    AcfTestCore::$permissions = ['acloudflare', 'acloudflare_manage'];
+    acfRuleSync([]);
+
+    expect(fn () => (new Actions())->toggleRulePart('cache', 'paths', '/manager/'))->toThrow(ActionException::class)
+        ->and(fn () => (new Actions())->toggleRulePart('cache', 'cookies', 'evo_session'))->toThrow(ActionException::class);
+
+    $parts = Dashboard::ruleParts(acfRuleSync([])->preview()[0], []);
+    $manager = array_values(array_filter($parts['not_cached'], static fn ($r) => $r['value'] === '/manager/*'))[0];
+
+    expect($manager['locked'])->toBeTrue();
+});
+
+it('takes the manager folder from MGR_DIR, never a literal /manager', function () {
+    putenv('MGR_DIR=admin-x');
+
+    try {
+        $merged = (new BypassRegistry(new Adapters(static fn () => false), static fn () => []))->collect();
+
+        expect($merged['sources']['core']['paths'])->toBe(['/admin-x', '/admin-x/*', '/install', '/install/*'])
+            ->and(BypassRegistry::locked('paths', '/admin-x/'))->toBeTrue()
+            ->and(BypassRegistry::locked('paths', '/manager/'))->toBeFalse()
+            ->and(WafTemplates::loginPath())->toBe('/admin-x/')
+            ->and(WafTemplates::managerClause())->toBe('(http.request.uri.path eq "/admin-x" or starts_with(http.request.uri.path, "/admin-x/"))');
+
+        putenv('MGR_DIR=bad" dir');
+
+        expect(Paths::managerUri())->toBe('/manager');
+    } finally {
+        putenv('MGR_DIR');
+    }
+});
+
 it('names the suggested pages the rule still caches in the console preview', function () {
     acfRuleSync([], $history, [ACF_EZ1], static fn () => ['/cart/', '/login/']);
     BypassRegistry::saveUser(['paths' => ['/login/'], 'cookies' => [], 'query_params' => []]);
@@ -692,20 +745,21 @@ it('names the suggested pages the rule still caches in the console preview', fun
 it('flips a part with one click: (X) caches what was excluded, (+) excludes what was cached, and both undo', function () {
     acfRuleSync([], $history, [ACF_EZ1], static fn () => [], static fn ($c) => $c === 'Seiger\sCommerce\sCommerce');
     BypassRegistry::saveUser(['paths' => ['/cart/'], 'cookies' => [], 'query_params' => []]);
+    $this->app->make('events')->listen(BypassRegistry::EVENT, fn () => ['source' => 'aShop', 'cookies' => ['sc_cart']]);
     $controller = new ApiController();
     $part = static fn (string $op, string $kind, string $value) => acfJson($controller->toggleRulePart(acfRulesPost('rules/part', ['op' => $op, 'kind' => $kind, 'value' => $value])));
 
     // The person's own line simply goes; a package's line is overridden.
     $part('cache', 'paths', '/cart/');
     $part('cache', 'paths', '/scommerce/*');
-    $part('cache', 'cookies', 'evo_session');
+    $part('cache', 'cookies', 'sc_cart');
 
     expect(BypassRegistry::user()['paths'])->toBe([])
-        ->and(Overrides::get())->toBe(['cache' => ['/scommerce/*'], 'cookies' => ['evo_session'], 'query_params' => []]);
+        ->and(Overrides::get())->toBe(['cache' => ['/scommerce/*'], 'cookies' => ['sc_cart'], 'query_params' => []]);
 
     // Undo the override, and exclude a page nobody listed (it lands in the person's list).
     $part('exclude', 'paths', '/scommerce/*');
-    $part('exclude', 'cookies', 'evo_session');
+    $part('exclude', 'cookies', 'sc_cart');
     $result = $part('exclude', 'paths', '/checkout/');
 
     expect(Overrides::get())->toBe(['cache' => [], 'cookies' => [], 'query_params' => []])
@@ -740,7 +794,7 @@ it('tells whether a URL is cached by Cloudflare and which line decides', functio
         ->and($page['path'])->toBe('/catalog/item/')
         ->and($page['zones'][0]['cached'])->toBeTrue()
         ->and($page['zones'][0]['reason'])->toBe('default')
-        ->and($manager['zones'][0]['entry'])->toBe('/manager*');
+        ->and($manager['zones'][0]['entry'])->toBe('/manager/*');
 });
 
 it('queues a re-sync for a page change only when a live rule lists the cached pages', function () {

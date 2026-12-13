@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Security;
 
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Api\ApiException;
 use Elcreator\aCloudflare\Api\Client;
 use Elcreator\aCloudflare\Rules\BypassRegistry;
@@ -74,11 +75,19 @@ class WafTemplates
         'products' => ['securityLevel', 'bic', 'uaBlock', 'hot', 'zoneLockdown'],
     ];
 
-    /** The login POST path (default login.tpl posts to `?a=0` relative to /manager/); other manager POSTs go to index.php. */
-    public const LOGIN_PATH = '/manager/';
+    /** The login POST path (default login.tpl posts to `?a=0` relative to the manager folder, `MGR_DIR`); other manager POSTs go to index.php. */
+    public static function loginPath(): string
+    {
+        return Paths::managerUri() . '/';
+    }
 
     /** The manager itself, exactly: a bare prefix would also match /management or /managers.html. */
-    public const MANAGER_CLAUSE = '(http.request.uri.path eq "/manager" or starts_with(http.request.uri.path, "/manager/"))';
+    public static function managerClause(): string
+    {
+        $manager = Paths::managerUri();
+
+        return '(http.request.uri.path eq ' . CacheRuleBuilder::quote($manager) . ' or starts_with(http.request.uri.path, ' . CacheRuleBuilder::quote($manager . '/') . '))';
+    }
 
     /** Bypass registry sources that are not third parties calling in. */
     private const NOT_THIRD_PARTY = ['core', 'marketing', 'user'];
@@ -362,7 +371,7 @@ class WafTemplates
         return [
             'ref' => self::REF_ALLOW,
             'description' => CacheRuleBuilder::DESCRIPTION_PREFIX . 'manager allowlist, managed by the aCloudflare package',
-            'expression' => '(' . self::hostClause($hosts) . ' and ' . self::MANAGER_CLAUSE . ' and not (' . implode(' or ', $allowed) . '))',
+            'expression' => '(' . self::hostClause($hosts) . ' and ' . self::managerClause() . ' and not (' . implode(' or ', $allowed) . '))',
             'action' => 'block',
             'enabled' => true,
         ];
@@ -394,7 +403,7 @@ class WafTemplates
         return [
             'ref' => self::REF_LOGIN,
             'description' => CacheRuleBuilder::DESCRIPTION_PREFIX . 'manager login rate limit, managed by the aCloudflare package',
-            'expression' => '(http.request.method eq "POST" and http.request.uri.path eq ' . CacheRuleBuilder::quote(self::LOGIN_PATH) . ')',
+            'expression' => '(http.request.method eq "POST" and http.request.uri.path eq ' . CacheRuleBuilder::quote(self::loginPath()) . ')',
             'action' => 'block',
             'ratelimit' => [
                 'characteristics' => ['cf.colo.id', 'ip.src'],
@@ -447,9 +456,10 @@ class WafTemplates
         }
 
         // A third party may not claim the manager (or a prefix covering it): the skip would cancel the allowlist.
-        $inManager = static fn (string $p): bool => $p === '/manager' || str_starts_with($p, '/manager/');
+        $manager = Paths::managerUri();
+        $inManager = static fn (string $p): bool => $p === $manager || str_starts_with($p, $manager . '/');
         $paths = array_filter(array_unique($paths), static fn ($p) => str_ends_with($p, '*')
-            ? !str_starts_with('/manager/', substr($p, 0, -1)) && !$inManager(substr($p, 0, -1))
+            ? !str_starts_with($manager . '/', substr($p, 0, -1)) && !$inManager(substr($p, 0, -1))
             : !$inManager($p));
         sort($paths);
 

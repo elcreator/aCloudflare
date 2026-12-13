@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Analytics;
 
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\Config;
 use Illuminate\Support\Facades\DB;
 
@@ -94,7 +95,9 @@ final class PathGroups
             return 'home';
         }
 
-        if (str_starts_with($path, '/manager/') || $path === '/manager' || str_starts_with($path, '/cdn-cgi/')) {
+        $manager = Paths::managerUri();
+
+        if (str_starts_with($path, $manager . '/') || $path === $manager || str_starts_with($path, '/cdn-cgi/')) {
             return 'other';
         }
 

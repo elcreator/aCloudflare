@@ -129,7 +129,7 @@ final class Dashboard
                 'zones' => $waf,
                 'covers_visitor' => WafTemplates::coversVisitor($settings, $_SERVER),
                 'probes' => WafTemplates::PROBES,
-                'login_rate' => Config::loginRate(),
+                'login_rate' => Config::loginRate() + ['path' => WafTemplates::loginPath()],
             ],
             'panic' => [
                 'zones' => $panic,
@@ -429,6 +429,7 @@ final class Dashboard
             'op' => $op,
             'in_rule' => $inRule,
             'sources' => $origin[$kind][$value] ?? [],
+            'locked' => $op === 'cache' && BypassRegistry::locked($kind, $value),
         ] + $extra;
 
         $notCached = [];

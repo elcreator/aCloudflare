@@ -76,7 +76,8 @@ The same is on the module's Cache rules tab, and available to AI agents as `clou
 the ref `acloudflare_html`; only that rule (and the optional static file rule `acloudflare_static`, `rules.static`) is
 ever changed. Rules you made in the dashboard are left alone.
 
-Requests are never cached when they hit `/manager`, `/install`, carry a session cookie (`evo_session`, the legacy
+Requests are never cached when they hit the manager (its folder is `MGR_DIR`, `/manager` unless renamed) or `/install`
+(both under the site's base path), carry a session cookie (`evo_session`, the legacy
 session name, `modx_remember_manager`) or `utm_*` / `gclid` (`rules.bypass_marketing`), match an endpoint of an
 installed package (sCommerce, aSocial, sMultisite, aMount, sApi, eMCP, aFina, aVoucher), or match the list on the Cache
 rules tab. Other packages add their own exclusions by listening to the string event `aCloudflare.CollectBypass`
@@ -90,10 +91,10 @@ template scan flags) are listed on the Cache rules tab under "Pages Evo does not
 When a rule was already live before this change, the documents the old automatic exclusion listed were copied into the
 person's list once, so the live rule did not change on its own.
 
-Exclude every page that holds a form, a cart or anything else tied to a visitor's session. With the rule's edge TTL
-Cloudflare caches the page and strips its `Set-Cookie`, so a visitor without a session gets no session cookie from it,
-and a form's CSRF token in the cached copy matches nobody: the first submit fails. `cloudflare:rules` names the
-suggested pages that are still cached.
+Exclude every page whose content depends on the visitor: a cart, checkout, an account. With the rule's edge TTL
+Cloudflare caches the page and strips its `Set-Cookie`, so the copy is the same for every visitor without a session
+cookie, and none of them gets a session from it. (The core checks CSRF tokens only for a manager session, and the
+manager is always excluded.) `cloudflare:rules` names the suggested pages that are still cached.
 
 The tab shows two lists, **Cached by CF** and **Not cached by CF**. Every part of the rule (a path, a cookie, a query
 parameter) has a button: (✕) takes it out of the expression, (+) adds one. Taking out a part another source added
