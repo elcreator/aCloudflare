@@ -281,7 +281,16 @@ final class Config
         return (bool) static::get('rules.bypass_marketing', true);
     }
 
-    /** Suggest excluding documents that are not text/html or have cacheable=0. */
+    /**
+     * Pages of documents with cacheable=0 carry `X-Acf-Cache: bypass` and the zone gets a response
+     * rule that keeps Cloudflare from storing them.
+     */
+    public static function rulesUncachedHeader(): bool
+    {
+        return (bool) static::get('rules.uncached_header', true);
+    }
+
+    /** Suggest excluding documents that are not text/html (and cacheable=0 when the header is off). */
     public static function rulesDocuments(): bool
     {
         return (bool) static::get('rules.documents', true);

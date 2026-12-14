@@ -30,11 +30,42 @@ final class CacheRuleBuilder
 
     public const DESCRIPTION_PREFIX = '[aCloudflare] ';
 
+    /** Rules on the origin response, before Cloudflare stores it (Cache Response Rules). */
+    public const RESPONSE_PHASE = 'http_response_cache_settings';
+
+    public const REF_UNCACHED = 'acloudflare_uncached';
+
+    public const RESPONSE_REFS = [self::REF_UNCACHED];
+
+    /** Sent by {@see \Elcreator\aCloudflare\Edge\UncachedHeader} on pages of documents Evo does not cache. */
+    public const UNCACHED_HEADER = 'X-Acf-Cache';
+
+    public const UNCACHED_VALUE = 'bypass';
+
     /** Cloudflare's documented maximum length of a rule expression (rules language, every plan). */
     public const MAX_EXPRESSION = 4096;
 
     /** Browser TTL mode for "Bypass cache" (UNVERIFIED against the API schema; docs also list bypass_by_default). */
     public const BROWSER_BYPASS = 'bypass';
+
+    /**
+     * The response rule: a response marked with {@see UNCACHED_HEADER} is not stored at the edge
+     * (`no-store` for Cloudflare only: visitors get the origin's own headers, `Set-Cookie` included).
+     * Checked on the zone: Cloudflare matches the lowercased name, whatever case the origin sends.
+     *
+     * @return array<string, mixed>
+     */
+    public function uncached(): array
+    {
+        return [
+            'ref' => self::REF_UNCACHED,
+            'description' => self::DESCRIPTION_PREFIX . 'pages of documents Evo does not cache (' . self::UNCACHED_HEADER . ' header), managed by the aCloudflare package (edits are overwritten)',
+            'expression' => 'http.response.headers["' . strtolower(self::UNCACHED_HEADER) . '"][0] eq "' . self::UNCACHED_VALUE . '"',
+            'action' => 'set_cache_control',
+            'action_parameters' => ['no-store' => ['operation' => 'set', 'cloudflare_only' => true]],
+            'enabled' => true,
+        ];
+    }
 
     /**
      * @param list<string> $hosts the zone's hosts this site serves

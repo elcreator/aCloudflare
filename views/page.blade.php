@@ -347,7 +347,7 @@
                     <p class="acf-notice acf-error">{{ $t('rules_too_long', ['length' => $zone['length'], 'max' => $zone['max_length']]) }}</p>
                 @endif
                 <p>{{ $zone['mode'] === 'allow'
-                    ? $t('rules_mode_allow', ['count' => count($zone['cached']), 'length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other])
+                    ? $t('rules_mode_allow', ['count' => $zone['listed'], 'length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other])
                     : $t('rules_mode_deny', ['length' => $zone['length'], 'max' => $zone['max_length'], 'other' => $other]) }}</p>
                 @if ($zone['mode'] === 'allow' && $owners !== '')
                     <p class="acf-notice acf-error">{{ $t('rules_allow_package_pages', ['packages' => $owners]) }}</p>
@@ -356,7 +356,7 @@
                 <div class="acf-grid acf-rule-lists">
                     <div class="acf-rule-list" data-acf-rule-list>
                         <h2><span class="acf-badge acf-yes">{{ $t('rules_cached') }}</span></h2>
-                        <p class="acf-muted">{{ $zone['mode'] === 'allow' ? $t('rules_cached_listed', ['count' => count($zone['cached'])]) : $t('rules_cached_default') }}</p>
+                        <p class="acf-muted">{{ $zone['mode'] === 'allow' ? $t('rules_cached_listed', ['count' => $zone['listed']]) : $t('rules_cached_default') }}</p>
                         @if (count($zone['cached']) > 15)
                             <input type="text" data-acf-filter placeholder="{{ $t('rules_filter') }}" spellcheck="false">
                         @endif
@@ -378,6 +378,18 @@
                             <input type="text" data-acf-filter placeholder="{{ $t('rules_filter') }}" spellcheck="false">
                         @endif
                         @include('aCloudflare::rule-rows', ['rows' => $zone['not_cached'], 'cached' => false])
+                        @if ($rules['uncached_header'])
+                            <h3>{{ $t('rules_uncached_title', ['count' => count($zone['uncached_pages'])]) }}</h3>
+                            <p class="acf-muted">{{ $t('rules_uncached') }}</p>
+                            @if (!$zone['uncached_rule'])
+                                <p class="acf-notice acf-error">{{ $t('rules_uncached_inactive') }}</p>
+                            @endif
+                            <ul class="acf-rule-rows" data-acf-uncached>
+                                @foreach ($zone['uncached_pages'] as $page)
+                                    <li><code>{{ $page['path'] }}</code> <span class="acf-muted">{{ $page['title'] }}</span></li>
+                                @endforeach
+                            </ul>
+                        @endif
                     </div>
                 </div>
 

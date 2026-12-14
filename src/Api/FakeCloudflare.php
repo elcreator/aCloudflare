@@ -24,7 +24,7 @@ final class FakeCloudflare
     public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics', 'single_redirect'];
 
     /** Rule phases kept in {@see $phaseRulesets}, with the permission each needs. */
-    private const PHASES = ['http_request_firewall_custom' => 'waf', 'http_ratelimit' => 'waf', 'http_request_dynamic_redirect' => 'single_redirect'];
+    private const PHASES = ['http_request_firewall_custom' => 'waf', 'http_ratelimit' => 'waf', 'http_request_dynamic_redirect' => 'single_redirect', 'http_response_cache_settings' => 'cache_rules'];
 
     /** @var list<array{method: string, path: string, body: mixed}> */
     public array $requests = [];

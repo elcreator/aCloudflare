@@ -114,9 +114,11 @@ return [
         // Do not edge-cache requests carrying utm_* or gclid: origin code that captures them
         // (sCommerce's sc_marketing cookie) never runs on a cache hit.
         'bypass_marketing' => true,
-        // Offer published documents Evo does not cache (cacheable = 0) or that are not text/html as
-        // one-click exclusions, up to this many. Evo's flag is about its own page cache: such pages
-        // are edge-cached unless excluded.
+        // Documents with cacheable = 0 are not edge-cached: their pages send X-Acf-Cache: bypass and
+        // Apply adds one Cache Response Rule that keeps Cloudflare from storing such responses.
+        'uncached_header' => true,
+        // Offer published documents that are not text/html (and, with uncached_header off, those with
+        // cacheable = 0) as one-click exclusions, up to this many.
         'documents' => true,
         'documents_limit' => 200,
         // The rule's path part: 'deny' lists what is not cached, 'allow' lists every published page

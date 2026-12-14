@@ -62,6 +62,8 @@ beforeEach(function () {
     Jobs::register(RuleSync::JOB, RuleSyncJob::class);
     $_SESSION = ['_token' => 'csrf-rules'];
     AcfTestCore::$permissions = ['acloudflare', 'acloudflare_manage'];
+    // The request rule alone; the response rule for cacheable=0 pages has its own tests.
+    config(['cms.settings.aCloudflare.rules.uncached_header' => false]);
 });
 
 afterEach(function () {
@@ -328,6 +330,63 @@ it('adds its rule first to an existing ruleset and leaves the rest alone', funct
         ->and(RuleSync::state()[ACF_EZ1]['rule_id'])->toBe('new');
 });
 
+it('adds the response rule for cacheable=0 pages next to the request rule, and removes both', function () {
+    config(['cms.settings.aCloudflare.rules.uncached_header' => true]);
+    $missing = static fn () => acfCfError(404, 10003, 'Could not find entrypoint ruleset in the given phase');
+    $sync = acfRuleSync([
+        $missing(),
+        acfCfOk(acfRuleset([['id' => 'r-html', 'ref' => CacheRuleBuilder::REF_HTML]])),
+        $missing(),
+        acfCfOk(['id' => 'rs2', 'phase' => CacheRuleBuilder::RESPONSE_PHASE, 'rules' => [['id' => 'r-unc', 'ref' => CacheRuleBuilder::REF_UNCACHED]]]),
+    ], $history);
+    $preview = $sync->preview()[0];
+
+    $results = $sync->apply();
+
+    expect($preview['response_rules'])->toBe([[
+        'ref' => 'acloudflare_uncached',
+        'description' => '[aCloudflare] pages of documents Evo does not cache (X-Acf-Cache header), managed by the aCloudflare package (edits are overwritten)',
+        'expression' => 'http.response.headers["x-acf-cache"][0] eq "bypass"',
+        'action' => 'set_cache_control',
+        'action_parameters' => ['no-store' => ['operation' => 'set', 'cloudflare_only' => true]],
+        'enabled' => true,
+    ]])
+        ->and($results)->toBe([['zone' => ACF_EZ1, 'status' => 'changed', 'changes' => [CacheRuleBuilder::REF_HTML => 'created', CacheRuleBuilder::REF_UNCACHED => 'created']]])
+        ->and((string) $history[2]->getUri())->toEndWith('/zones/' . ACF_EZ1 . '/rulesets/phases/http_response_cache_settings/entrypoint')
+        ->and($history[3]->getMethod())->toBe('PUT')
+        ->and(acfBodyOf($history[3]))->toBe(['rules' => $preview['response_rules']])
+        ->and(RuleSync::state()[ACF_EZ1])->toMatchArray(['active' => true, 'uncached' => true, 'hash' => $preview['hash']]);
+
+    $live = ['id' => 'r-unc', 'version' => '1'] + $preview['response_rules'][0];
+    $sync = acfRuleSync([
+        acfCfOk(acfRuleset([ACF_HUMAN_RULE, ['id' => 'r-html'] + $preview['rules'][0]])),
+        acfCfOk(acfRuleset([ACF_HUMAN_RULE])),
+        acfCfOk(['id' => 'rs2', 'rules' => [$live]]),
+        acfCfOk(['id' => 'rs2', 'rules' => []]),
+    ], $removed);
+
+    expect($sync->remove()[0]['changes'])->toBe([CacheRuleBuilder::REF_HTML => 'deleted', CacheRuleBuilder::REF_UNCACHED => 'deleted'])
+        ->and($removed[3]->getMethod())->toBe('DELETE')
+        ->and((string) $removed[3]->getUri())->toEndWith('/rulesets/rs2/rules/r-unc')
+        ->and(RuleSync::state()[ACF_EZ1]['uncached'])->toBeFalse();
+});
+
+it('keeps the request rule when the response rule is refused, and leaves the zone out of date', function () {
+    config(['cms.settings.aCloudflare.rules.uncached_header' => true]);
+    $sync = acfRuleSync([
+        acfCfError(404, 10003, 'Could not find entrypoint ruleset in the given phase'),
+        acfCfOk(acfRuleset([['id' => 'r-html', 'ref' => CacheRuleBuilder::REF_HTML]])),
+        acfCfError(403, 10000, 'Authentication error'),
+    ], $history);
+
+    $result = $sync->apply()[0];
+
+    expect($result['status'])->toBe('failed')
+        ->and($result['changes'])->toBe([CacheRuleBuilder::REF_HTML => 'created'])
+        ->and($result['error'])->toContain('Authentication error')->toContain('Cache Rules > Edit')
+        ->and(RuleSync::state()[ACF_EZ1])->toMatchArray(['active' => true, 'uncached' => false, 'hash' => null]);
+});
+
 it('sends nothing when its rule is already current', function () {
     $preview = acfRuleSync([])->preview()[0];
     $live = ['id' => 'r-ours', 'version' => '3', 'last_updated' => '2026-12-01T00:00:00Z'] + $preview['rules'][0];
@@ -398,6 +457,19 @@ it('round-trips against the fake API, leaving a person\'s rule in place', functi
         ->and(array_column($rules, 'ref'))->toBe([CacheRuleBuilder::REF_HTML, 'human1'])
         ->and($rules[1])->toBe(ACF_HUMAN_RULE)
         ->and($rules[0]['expression'])->toContain('"/cart"');
+});
+
+it('round-trips the response rule against the fake API', function () {
+    config(['cms.settings.aCloudflare.rules.uncached_header' => true]);
+    $fake = new FakeCloudflare(null, [ACF_EZ1 => 'example.com']);
+    $sync = acfRuleSync([], $history, [ACF_EZ1], null, null, $fake);
+
+    $first = $sync->apply();
+    $second = $sync->apply();
+
+    expect($first[0]['changes'])->toBe([CacheRuleBuilder::REF_HTML => 'created', CacheRuleBuilder::REF_UNCACHED => 'created'])
+        ->and($second[0]['status'])->toBe('unchanged')
+        ->and($sync->preview()[0]['hash'])->toBe(RuleSync::state()[ACF_EZ1]['hash']);
 });
 
 // ---------------------------------------------------------------- job, command
@@ -739,7 +811,7 @@ it('names the suggested pages the rule still caches in the console preview', fun
     $command->setLaravel($this->app);
     $command->run(new ArrayInput([]), $out = new BufferedOutput());
 
-    expect($out->fetch())->toContain('though Evo does not cache them')->toContain(': /cart/')->not->toContain('/cart/ /login/');
+    expect($out->fetch())->toContain('cached, worth a look')->toContain(': /cart/')->not->toContain('/cart/ /login/');
 });
 
 it('flips a part with one click: (X) caches what was excluded, (+) excludes what was cached, and both undo', function () {
@@ -836,8 +908,19 @@ it('shows what is cached by CF and what is not, with a one-click button per part
         ->and($html)->toContain(e(json_encode(['op' => 'cache', 'kind' => 'paths', 'value' => '/cart/'])))
         ->and($html)->toContain(e(json_encode(['op' => 'exclude', 'kind' => 'paths', 'value' => '/water-filters/'])))
         ->and($html)->toContain(e(json_encode(['op' => 'exclude', 'kind' => 'query_params', 'value' => 'gclid'])))
-        ->and($html)->toContain('Pages Evo does not cache')
+        ->and($html)->toContain('Pages Cloudflare caches, worth a look')
         ->and($html)->toContain('Evo: not cacheable')
         ->and($html)->toContain('Taken out by you')
         ->and($html)->toContain('data-acf-check');
+
+    // With the header on, a cacheable=0 page is listed as kept out by the response rule, not offered.
+    config(['cms.settings.aCloudflare.rules.uncached_header' => true]);
+    $html = (string) (new \Elcreator\aCloudflare\Http\Controllers\PageController())->index(Request::create('https://site.test/manager/modules/abc/'));
+
+    expect($html)->toContain('Pages Evo does not cache (1)')
+        ->and($html)->toContain('The response rule is not on the zone yet')
+        ->and($html)->toContain('<li><code>/water-filters/</code>')
+        // not also under "Cached by CF", though the rule lists it
+        ->and($html)->not->toContain(e(json_encode(['op' => 'exclude', 'kind' => 'paths', 'value' => '/water-filters/'])))
+        ->and($html)->not->toContain('Pages Cloudflare caches, worth a look');
 });

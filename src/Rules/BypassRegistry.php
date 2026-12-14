@@ -52,7 +52,7 @@ class BypassRegistry
     private ?array $pages = null;
 
     /**
-     * @param (\Closure(): list<string|array{id?: int, title?: string, path: string, reason?: string}>)|null $documentPaths test seam for the scan of documents Evo does not cache
+     * @param (\Closure(): list<string|array{id?: int, title?: string, path: string, reason?: string}>)|null $documentPaths test seam for the scan of documents Evo does not cache or that are not HTML
      * @param Languages|false|null $languages null: detect sLang; false: no language prefixes
      * @param (\Closure(): list<string>)|null $pagePaths test seam for the paths of every published page
      */
@@ -281,13 +281,37 @@ class BypassRegistry
     }
 
     /**
-     * Published documents Evo does not cache or that are not text/html: the edge caches them unless
-     * someone excludes them, so they are offered with a one-click exclusion. Read once per registry,
-     * at most `rules.documents_limit`; a missing column or table yields none.
+     * Published documents that are not text/html (and, with `rules.uncached_header` off, those Evo
+     * does not cache): the edge caches them unless someone excludes them, so they are offered with
+     * a one-click exclusion.
      *
      * @return list<array{id: int, title: string, path: string, reason: string}>
      */
     public function suggestions(): array
+    {
+        $header = Config::rulesUncachedHeader();
+
+        return array_values(array_filter($this->documents(), static fn ($item) => !$header || $item['reason'] !== 'evo_uncached'));
+    }
+
+    /**
+     * Published documents with cacheable=0, which the response rule keeps out of the edge cache
+     * when `rules.uncached_header` is on.
+     *
+     * @return list<array{id: int, title: string, path: string, reason: string}>
+     */
+    public function uncachedPages(): array
+    {
+        return array_values(array_filter($this->documents(), static fn ($item) => $item['reason'] === 'evo_uncached'));
+    }
+
+    /**
+     * Documents Evo does not cache or that are not text/html. Read once per registry, at most
+     * `rules.documents_limit`; a missing column or table yields none.
+     *
+     * @return list<array{id: int, title: string, path: string, reason: string}>
+     */
+    private function documents(): array
     {
         if ($this->suggested !== null) {
             return $this->suggested;

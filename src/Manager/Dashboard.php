@@ -366,17 +366,25 @@ final class Dashboard
         try {
             $plans = $sync->preview();
             $suggestions = $sync->registry()->suggestions();
+            $uncached = Config::rulesUncachedHeader() ? $sync->registry()->uncachedPages() : [];
         } catch (\Throwable) {
             $plans = [];
             $suggestions = [];
+            $uncached = [];
         }
 
         foreach (self::scanned() as $item) {
             $suggestions[] = $item;
         }
 
+        $uncachedPaths = array_flip(array_column($uncached, 'path'));
+
         foreach ($plans as $plan) {
             $applied = $state[$plan['zone']] ?? null;
+            $parts = self::ruleParts($plan, $suggestions);
+            $parts['listed'] = count($parts['cached']);
+            // The response rule keeps these out whatever the request rule lists: shown once, under their own heading.
+            $parts['cached'] = array_values(array_filter($parts['cached'], static fn (array $row) => $row['kind'] !== 'paths' || !isset($uncachedPaths[$row['value']])));
             $zones[] = [
                 'zone' => $plan['zone'],
                 'hosts' => $plan['hosts'],
@@ -385,6 +393,8 @@ final class Dashboard
                 'max_length' => $plan['max_length'],
                 'too_long' => $plan['too_long'],
                 'mode' => $plan['mode'],
+                'uncached_pages' => $uncached,
+                'uncached_rule' => is_array($applied) && ($applied['uncached'] ?? false) === true,
                 'alternative' => $plan['alternative'],
                 'page_owners' => $plan['page_owners'] ?? [],
                 'rules' => $plan['rules'],
@@ -392,7 +402,7 @@ final class Dashboard
                 'active' => is_array($applied) && ($applied['active'] ?? false) === true,
                 'applied_at' => is_array($applied) ? ($applied['applied_at'] ?? null) : null,
                 'current' => is_array($applied) && ($applied['hash'] ?? null) === $plan['hash'],
-            ] + self::ruleParts($plan, $suggestions);
+            ] + $parts;
         }
 
         return [
@@ -400,6 +410,7 @@ final class Dashboard
             'user' => BypassRegistry::user(),
             'edge_ttl' => Config::rulesEdgeTtl(),
             'marketing' => Config::rulesBypassMarketing(),
+            'uncached_header' => Config::rulesUncachedHeader(),
             'static' => Config::rulesStatic()['enabled'],
         ];
     }

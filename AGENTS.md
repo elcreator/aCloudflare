@@ -224,8 +224,14 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   `BypassRegistry::normalize()` rejects quotes, backslashes, whitespace/control chars and inner `*`, so listener
   answers cannot break out of the expression. Event `aCloudflare.CollectBypass` payload `{zone, hosts}` (wrapped),
   answer `{paths, cookies, query_params, source?}`; sources are named `event:<source|index>`. Legacy session cookie =
-  `SESSION_COOKIE_NAME` / `genEvoSessionName()` from the core. Evo's `cacheable` is not a source: documents with
-  `contentType != text/html` or `cacheable = 0` (published, not deleted, no weblinks, up to `rules.documents_limit`) are
+  `SESSION_COOKIE_NAME` / `genEvoSessionName()` from the core. Evo's `cacheable` is not a path source: `cacheable = 0`
+  pages send `X-Acf-Cache: bypass` (`Edge\UncachedHeader` on `OnWebPagePrerender`, flag read from the DB because view
+  templates force `documentObject['cacheable']` to 0; `type != document` such as sCommerce products is skipped) and
+  `RuleSync` keeps one rule in phase `http_response_cache_settings` (`CacheRuleBuilder::uncached()`, ref
+  `acloudflare_uncached`, `no-store` cloudflare_only; verified live: matches, keeps `Set-Cookie`, same token
+  permission). That phase is read only when a rule is wanted or state `uncached` says one was sent. `uncachedPages()`
+  lists them; `suggestions()` drops them while `rules.uncached_header` is on. Documents with
+  `contentType != text/html` (published, not deleted, no weblinks, up to `rules.documents_limit`) are
   only `BypassRegistry::suggestions()`; `migrateDocuments()` copies them into the user list once (flag
   `rules_documents_migrated`) when a rule is live. Overrides (`Rules\Overrides`, acf_state `rules_overrides`
   `{cache: paths, cookies, query_params}`) are applied in `collect()` (`removed`, `keep` in its answer). Shape:

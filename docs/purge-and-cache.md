@@ -115,12 +115,28 @@ rules tab. Other packages add their own exclusions by listening to the string ev
 (`{zone, hosts}`) and returning `{paths: [], cookies: [], query_params: [], source: 'name'}`; a path ending in `*` is a
 prefix.
 
-Evo's `cacheable` flag is not an exclusion: it only switches Evo's own page cache, while every page the edge does not
-cache is traffic the origin serves (and the hosting bills). Saving a page purges that page at the edge, so pages are
-edge-cached unless excluded. Documents with `cacheable = 0` or a content type other than `text/html` (and documents the
-template scan flags) are listed on the Cache rules tab under "Pages Evo does not cache" with a one-click exclusion.
-When a rule was already live before this change, the documents the old automatic exclusion listed were copied into the
-person's list once, so the live rule did not change on its own.
+### Documents Evo does not cache
+
+A document with **Cacheable** off (`cacheable = 0`) is not cached at the edge either, without growing the rule: its
+page sends `X-Acf-Cache: bypass`, and Apply adds one Cache Response Rule (phase `http_response_cache_settings`, ref
+`acloudflare_uncached`, the same *Cache Rules -> Edit* permission) that sets `no-store` for Cloudflare only on such
+responses. Visitors get the origin's headers as sent, `Set-Cookie` included. Switching the flag takes effect with the
+next request: saving the document purges its cached copy. The tab lists these pages under "Pages Evo does not cache"
+and says when the response rule is not on the zone yet; `rules.uncached_header` (default `true`) turns it off.
+
+The flag is read from the database, because Evo reports every page rendered from a view-file template (Blade, Latte)
+as not cacheable while it renders it. For such templates Evo's own page cache is never used, so the flag only decides
+the edge: switch it on for every page that is the same for every visitor, categories and filter pages included.
+Pages a package renders over a document (sCommerce products) get no header. With database templates, Evo's page cache
+keys a page on its id and GET parameters only, so a category whose filters live in the path (sCommerce
+`/category/color=red/`) needs `cacheable = 0` there, and it is then not edge-cached.
+
+The header does nothing when the response rule is missing or the token lacks the permission, so keep per-visitor pages
+(a cart, checkout, an account, the login form) on the list as well.
+
+Documents with a content type other than `text/html` (and documents the template scan flags) are listed on the tab with
+a one-click exclusion. When a rule was already live before automatic exclusions were dropped, the documents the old
+automatic exclusion listed were copied into the person's list once, so the live rule did not change on its own.
 
 Exclude every page whose content depends on the visitor: a cart, checkout, an account. With the rule's edge TTL
 Cloudflare caches the page and strips its `Set-Cookie`, so the copy is the same for every visitor without a session

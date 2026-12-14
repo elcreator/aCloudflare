@@ -4,6 +4,7 @@ namespace Elcreator\aCloudflare\Console;
 
 use Elcreator\aCloudflare\Manager\Dashboard;
 use Elcreator\aCloudflare\Queue\Dispatcher;
+use Elcreator\aCloudflare\Rules\CacheRuleBuilder;
 use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Rules\RuleSync;
 use Illuminate\Console\Command;
@@ -85,7 +86,14 @@ class RulesCommand extends Command
             $suggested = array_column(Dashboard::ruleParts($plan, $suggestions)['suggested'], 'value');
 
             if ($suggested !== []) {
-                $this->warn('  cached, though Evo does not cache them (exclude on the Cache rules tab if they hold a form or a cart): ' . implode(' ', $suggested));
+                $this->warn('  cached, worth a look (not HTML or not cached by Evo; exclude on the Cache rules tab if they hold a form or a cart): ' . implode(' ', $suggested));
+            }
+
+            if ($plan['response_rules'] !== []) {
+                $uncached = $sync->registry()->uncachedPages();
+                $this->line('  pages Evo does not cache: not cached at the edge (' . CacheRuleBuilder::UNCACHED_HEADER . ' header, response rule '
+                    . (($applied['uncached'] ?? false) === true ? 'applied' : 'not applied yet') . '): ' . count($uncached)
+                    . ($uncached !== [] ? ' - ' . implode(' ', array_slice(array_column($uncached, 'path'), 0, 20)) . (count($uncached) > 20 ? ' ...' : '') : ''));
             }
 
             if ($plan['too_long']) {
@@ -95,6 +103,10 @@ class RulesCommand extends Command
             $this->line('  expression (' . $plan['length'] . ' chars):');
             $this->line('  ' . $plan['expression']);
             $this->line('  rules: ' . json_encode($plan['rules'], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+
+            if ($plan['response_rules'] !== []) {
+                $this->line('  response rules: ' . json_encode($plan['response_rules'], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+            }
         }
 
         return self::SUCCESS;

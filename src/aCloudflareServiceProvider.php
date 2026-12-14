@@ -19,6 +19,7 @@ use Elcreator\aCloudflare\Edge\ThreatListener;
 use Elcreator\aCloudflare\Images\CfImage;
 use Elcreator\aCloudflare\Images\ImageHooks;
 use Elcreator\aCloudflare\Integrations\Integrations;
+use Elcreator\aCloudflare\Edge\UncachedHeader;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Listeners\FileEvents;
 use Elcreator\aCloudflare\Mcp\Registration;
@@ -231,6 +232,7 @@ class aCloudflareServiceProvider extends ServiceProvider
         $this->app->make(FileEvents::class)->register($events);
         Integrations::register($events);
         (new ThreatListener())->register($events);
+        (new UncachedHeader())->register($events);
         (new Widget())->register($events);
 
         // Images: no IO until a template renders one.

@@ -142,6 +142,8 @@ final class Operations
                 'page_owners' => $z['page_owners'],
                 'not_cached' => array_map(static fn (array $r) => ['kind' => $r['kind'], 'value' => $r['value']], $z['not_cached']),
                 'suggested' => array_column($z['suggested'], 'value'),
+                'uncached_pages' => array_column($z['uncached_pages'], 'path'),
+                'uncached_rule' => $z['uncached_rule'],
                 'rules' => $z['rules'],
                 'sources' => $z['sources'],
             ], $rules['zones']), static fn (array $z) => !is_string($zone) || $zone === '' || $z['zone'] === strtolower($zone))),

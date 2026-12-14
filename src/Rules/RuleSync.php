@@ -132,13 +132,16 @@ class RuleSync
                 $rules[] = $this->builder()->staticFiles($hosts, $static['extensions'], $static['edge_ttl'], $static['browser_ttl']);
             }
 
+            $responseRules = Config::rulesUncachedHeader() ? [$this->builder()->uncached()] : [];
+
             $plans[] = [
                 'zone' => $id,
                 'hosts' => $hosts,
                 'rules' => $rules,
+                'response_rules' => $responseRules,
                 'expression' => $path['expression'],
                 'length' => $path['length'],
-                'hash' => self::hash($rules),
+                'hash' => self::hash([...$rules, ...$responseRules]),
                 'sources' => $collected['sources'],
                 'mode' => $path['mode'],
                 'allow' => $path['allow'],
@@ -171,7 +174,7 @@ class RuleSync
                 continue;
             }
 
-            $results[] = $this->applyZone($plan['zone'], $plan['rules'], $plan['hash'], $plan['mode']);
+            $results[] = $this->applyZone($plan['zone'], $plan['rules'], $plan['hash'], $plan['mode'], $plan['response_rules']);
         }
 
         return $results;
@@ -207,7 +210,7 @@ class RuleSync
 
         foreach (array_keys($this->zoneHosts()) as $id) {
             if ($zone === null || $zone === $id) {
-                $results[] = $this->applyZone($id, [], null, null);
+                $results[] = $this->applyZone($id, [], null, null, []);
             }
         }
 
@@ -229,24 +232,46 @@ class RuleSync
     }
 
     /**
+     * The request rules, then the response rule. The response phase is read only when there is a
+     * rule to send or one was sent before. A failed response rule leaves the zone outdated.
+     *
      * @param list<array<string, mixed>> $desired
+     * @param list<array<string, mixed>> $response
      * @return array{zone: string, status: string, changes: array<string, string>, error?: string}
      */
-    private function applyZone(string $zone, array $desired, ?string $hash, ?string $mode): array
+    private function applyZone(string $zone, array $desired, ?string $hash, ?string $mode, array $response): array
     {
+        $phases = new PhaseRules($this->client());
+
         try {
-            $sync = (new PhaseRules($this->client()))->sync($zone, CacheRuleBuilder::PHASE, $desired, CacheRuleBuilder::REFS);
+            $sync = $phases->sync($zone, CacheRuleBuilder::PHASE, $desired, CacheRuleBuilder::REFS);
         } catch (ApiException $e) {
             return ['zone' => $zone, 'status' => 'failed', 'changes' => [], 'error' => $e->getMessage()];
         }
 
-        $this->record($zone, $desired, $sync['ruleset'], $hash, $mode);
+        $changes = $sync['changes'];
+        $error = null;
+        $uncached = false;
 
-        return ['zone' => $zone, 'status' => $sync['changes'] !== [] ? 'changed' : 'unchanged', 'changes' => $sync['changes']];
+        if ($response !== [] || (self::state()[$zone]['uncached'] ?? false) === true) {
+            try {
+                $changes += $phases->sync($zone, CacheRuleBuilder::RESPONSE_PHASE, $response, CacheRuleBuilder::RESPONSE_REFS)['changes'];
+                $uncached = $response !== [];
+            } catch (ApiException $e) {
+                $error = Lang::get('rules_uncached_failed', ['error' => $e->getMessage()]);
+                $uncached = (self::state()[$zone]['uncached'] ?? false) === true;
+            }
+        }
+
+        $this->record($zone, $desired, $sync['ruleset'], $error === null ? $hash : null, $mode, $uncached);
+
+        $status = $error !== null ? 'failed' : ($changes !== [] ? 'changed' : 'unchanged');
+
+        return ['zone' => $zone, 'status' => $status, 'changes' => $changes] + ($error !== null ? ['error' => $error] : []);
     }
 
     /** @param list<array<string, mixed>> $desired */
-    private function record(string $zone, array $desired, array $ruleset, ?string $hash, ?string $mode): void
+    private function record(string $zone, array $desired, array $ruleset, ?string $hash, ?string $mode, bool $uncached = false): void
     {
         $ruleId = PhaseRules::idOf($ruleset, CacheRuleBuilder::REF_HTML);
 
@@ -268,6 +293,7 @@ class RuleSync
             'hash' => $hash,
             'static' => count($desired) > 1,
             'mode' => $mode,
+            'uncached' => $uncached,
             'applied_at' => date(DATE_ATOM),
         ];
 
