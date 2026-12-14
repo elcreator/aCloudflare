@@ -45,8 +45,11 @@ class aCloudflareServiceProvider extends ServiceProvider
     /** The manager menu entry, and the name the route prefix is derived from. */
     public const MODULE_NAME = 'aCloudflare';
 
-    /** Font Awesome icon of the menu entry (the manager ships FA 5 free). */
-    public const MODULE_ICON = 'fa fa-cloud';
+    /**
+     * Menu icons, best first: Tabler names need their SVG in the installed blade-tabler-icons, the
+     * last one is Font Awesome 5 for a manager without them (3.6 no longer loads Font Awesome).
+     */
+    public const MODULE_ICONS = ['tabler-brand-cloudflare', 'tabler-cloud', 'fa fa-cloud'];
 
     private const REGISTRY = 'EvolutionCMS\Services\SystemTasks\SystemTaskRegistry';
 
@@ -213,7 +216,7 @@ class aCloudflareServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->app->registerRoutingModule(self::MODULE_NAME, __DIR__ . '/Http/routes.php', self::MODULE_ICON);
+        $this->app->registerRoutingModule(self::MODULE_NAME, __DIR__ . '/Http/routes.php', $this->moduleIcon());
     }
 
     /**
@@ -281,5 +284,32 @@ class aCloudflareServiceProvider extends ServiceProvider
         $fallback = trim((string) config('app.fallback_locale', 'en'));
 
         $translator->setFallback($fallback !== '' ? $fallback : 'en');
+    }
+
+    /** The first of MODULE_ICONS the manager can draw: `svg()` throws on a Tabler name the installed set lacks. */
+    protected function moduleIcon(): string
+    {
+        $dir = function_exists('svg') ? $this->tablerSvgDir() : null;
+        foreach (self::MODULE_ICONS as $icon) {
+            if (!str_starts_with($icon, 'tabler-')) {
+                return $icon;
+            }
+            if ($dir !== null && is_file($dir . '/' . substr($icon, 7) . '.svg')) {
+                return $icon;
+            }
+        }
+
+        return 'fa fa-cube';
+    }
+
+    protected function tablerSvgDir(): ?string
+    {
+        $package = 'secondnetwork/blade-tabler-icons';
+        if (!class_exists(\Composer\InstalledVersions::class) || !\Composer\InstalledVersions::isInstalled($package)) {
+            return null;
+        }
+        $path = \Composer\InstalledVersions::getInstallPath($package);
+
+        return $path === null ? null : $path . '/resources/svg';
     }
 }

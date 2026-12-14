@@ -70,11 +70,26 @@ final class Widget
             'menuindex' => '25',
             'id' => self::KEY,
             'cols' => 'col-sm-12 col-lg-6',
-            'icon' => 'fa fa-cloud',
+            'icon' => self::icon(),
             'title' => self::esc(Lang::get('widget_title')),
             'body' => $this->body(GraphQl::stored()),
             'hide' => '0',
         ]];
+    }
+
+    /**
+     * The dashboard wraps the value in `<i class="evo-icon …">` on 3.6 (Tabler classes from
+     * manager-icons.css, no Font Awesome) and `<i class="fa …">` on 3.5.
+     */
+    public static function icon(?bool $evoIcons = null): string
+    {
+        if ($evoIcons === null) {
+            $base = defined('EVO_BASE_PATH') ? rtrim((string) EVO_BASE_PATH, '/\\') : '';
+            $manager = defined('MGR_DIR') ? trim((string) MGR_DIR, '/') : 'manager';
+            $evoIcons = $base !== '' && is_file($base . '/' . $manager . '/media/style/common/icons/manager-icons.css');
+        }
+
+        return $evoIcons ? 'evo-icon-cloud' : 'fa fa-cloud';
     }
 
     /**

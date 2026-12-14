@@ -53,7 +53,7 @@ it('boots: translations, a translator fallback and the manager module', function
         ->and($translator->fallback)->toBe('en')
         ->and($this->app->modules)->toHaveCount(1)
         ->and($this->app->modules[0][0])->toBe('aCloudflare')
-        ->and($this->app->modules[0][2])->toBe(aCloudflareServiceProvider::MODULE_ICON)
+        ->and($this->app->modules[0][2])->toBeIn(aCloudflareServiceProvider::MODULE_ICONS)
         ->and(is_file($this->app->modules[0][1]))->toBeTrue();
 });
 
@@ -162,4 +162,50 @@ it('registers the purge job, the per-request collector and the CLI commands', fu
         ->and($this->app->make('events')->hasListeners('aAnalytics.ThreatCleared'))->toBeTrue();
 
     \Illuminate\Console\Application::forgetBootstrappers();
+});
+
+it('picks the menu icon the installed Tabler set has, else Font Awesome', function (array $svgs, string $icon) {
+    $dir = sys_get_temp_dir() . '/acloudflare-tabler-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    foreach ($svgs as $svg) {
+        file_put_contents($dir . '/' . $svg . '.svg', '<svg/>');
+    }
+    $provider = new class(new Illuminate\Container\Container(), $dir) extends aCloudflareServiceProvider {
+        public function __construct($app, private string $dir)
+        {
+            parent::__construct($app);
+        }
+
+        public function icon(): string
+        {
+            return $this->moduleIcon();
+        }
+
+        protected function tablerSvgDir(): ?string
+        {
+            return $this->dir;
+        }
+    };
+
+    try {
+        expect($provider->icon())->toBe($icon);
+    } finally {
+        array_map('unlink', glob($dir . '/*.svg') ?: []);
+        rmdir($dir);
+    }
+})->with([
+    'current Tabler set' => [['brand-cloudflare', 'cloud'], 'tabler-brand-cloudflare'],
+    'older Tabler set' => [['cloud'], 'tabler-cloud'],
+    'no Tabler SVG' => [[], 'fa fa-cloud'],
+]);
+
+it('prefers a Tabler icon the installed set has', function () {
+    $package = 'secondnetwork/blade-tabler-icons';
+    if (!class_exists(Composer\InstalledVersions::class) || !Composer\InstalledVersions::isInstalled($package)) {
+        $this->markTestSkipped('blade-tabler-icons is not installed.');
+    }
+
+    $svg = Composer\InstalledVersions::getInstallPath($package) . '/resources/svg/' . substr(aCloudflareServiceProvider::MODULE_ICONS[0], 7) . '.svg';
+
+    expect(is_file($svg))->toBeTrue();
 });

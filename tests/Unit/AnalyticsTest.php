@@ -329,6 +329,16 @@ it('keeps the core widgets and those of other plugins when adding its own', func
         ->and($history)->toBe([]);
 });
 
+it('gives the widget an icon the manager draws: Tabler class on 3.6, Font Awesome on 3.5', function () {
+    acfAnGraphQl([acfAnTotals(), acfAnPaths()])->refresh();
+    acfAnGraphQl([], $history);
+
+    expect(Widget::icon(true))->toBe('evo-icon-cloud')
+        ->and(Widget::icon(false))->toBe('fa fa-cloud')
+        // No manager-icons.css in the test tree: a 3.5 manager.
+        ->and((new Widget(null, $this->zones, $this->tokens))->widgets()[Widget::KEY]['icon'])->toBe('fa fa-cloud');
+});
+
 it('hides the widget without the acloudflare permission, leaving the core set alone', function () {
     AcfTestCore::$permissions = [];
     $events = $this->app->make('events');
