@@ -97,6 +97,10 @@ Cloudflare does not cache HTML by default. aCloudflare adds a cache rule (Rulese
 the site's own hosts with an edge TTL (`rules.edge_ttl`), overriding the core's `Cache-Control: private`, while browsers
 are told not to cache so a purge reaches visitors at once.
 
+The rule matches `GET` and `PURGE`: Cloudflare evaluates cache rules against a purge by URL as a `PURGE` request, and a
+rule that matched `GET` only made every URL purge a silent no-op (the API still answers success). Rules applied before
+0.1.25 need one Apply.
+
 ```sh
 php artisan cloudflare:rules              # preview the rule per zone (no API call)
 php artisan cloudflare:rules --apply      # create or update it (--queue to run it from the queue)

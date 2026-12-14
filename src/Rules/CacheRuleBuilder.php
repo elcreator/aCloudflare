@@ -131,7 +131,8 @@ final class CacheRuleBuilder
      */
     public function expression(array $hosts, array $bypass, ?array $allow = null, array $keep = []): string
     {
-        $parts = ['http.request.method eq "GET"', self::hostClause($hosts)];
+        // A URL purge is evaluated against the rule as a PURGE request: a GET-only rule evicts nothing.
+        $parts = ['http.request.method in {"GET" "PURGE"}', self::hostClause($hosts)];
         $visitor = [];
 
         foreach ($bypass['cookies'] ?? [] as $cookie) {

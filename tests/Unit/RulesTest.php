@@ -88,7 +88,7 @@ it('builds the expression from the core, marketing, adapters, listeners and the 
 
     expect($plan['zone'])->toBe(ACF_EZ1)
         ->and($plan['hosts'])->toBe(['example.com', 'shop.example.org', 'www.example.com', 'www.shop.example.org'])
-        ->and($expression)->toStartWith('(http.request.method eq "GET" and http.host in {"example.com" "shop.example.org" "www.example.com" "www.shop.example.org"} and not (')
+        ->and($expression)->toStartWith('(http.request.method in {"GET" "PURGE"} and http.host in {"example.com" "shop.example.org" "www.example.com" "www.shop.example.org"} and not (')
         ->and($expression)->toContain('starts_with(http.request.uri.path, "/manager/")')->toContain('"/manager"')
         ->and($expression)->toContain('starts_with(http.request.uri.path, "/install/")')
         ->and($expression)->toContain('http.cookie contains "evo_session"')
@@ -595,11 +595,11 @@ it('groups exact paths in one set, keeps prefixes as starts_with and can list th
     $bypass = ['paths' => ['/a/', '/b/', '/api/*'], 'cookies' => ['evo_session'], 'query_params' => ['utm_*']];
 
     expect($builder->expression(['example.com'], $bypass))
-        ->toBe('(http.request.method eq "GET" and http.host eq "example.com" and not (http.request.uri.path in {"/a/" "/b/"} or starts_with(http.request.uri.path, "/api/") or http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
+        ->toBe('(http.request.method in {"GET" "PURGE"} and http.host eq "example.com" and not (http.request.uri.path in {"/a/" "/b/"} or starts_with(http.request.uri.path, "/api/") or http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
         ->and($builder->expression(['example.com'], $bypass, null, ['/api/open']))
-        ->toBe('(http.request.method eq "GET" and http.host eq "example.com" and (http.request.uri.path eq "/api/open" or not (http.request.uri.path in {"/a/" "/b/"} or starts_with(http.request.uri.path, "/api/"))) and not (http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
+        ->toBe('(http.request.method in {"GET" "PURGE"} and http.host eq "example.com" and (http.request.uri.path eq "/api/open" or not (http.request.uri.path in {"/a/" "/b/"} or starts_with(http.request.uri.path, "/api/"))) and not (http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
         ->and($builder->expression(['example.com'], $bypass, ['/', '/shop/']))
-        ->toBe('(http.request.method eq "GET" and http.host eq "example.com" and http.request.uri.path in {"/" "/shop/"} and not (http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
+        ->toBe('(http.request.method in {"GET" "PURGE"} and http.host eq "example.com" and http.request.uri.path in {"/" "/shop/"} and not (http.cookie contains "evo_session" or http.request.uri.query contains "utm_"))')
         ->and(CacheRuleBuilder::covers('/api/*', '/api/x'))->toBeTrue()
         ->and(CacheRuleBuilder::covers('/api/', '/api/x'))->toBeFalse();
 });
