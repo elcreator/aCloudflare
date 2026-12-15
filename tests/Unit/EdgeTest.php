@@ -232,7 +232,7 @@ it('leaves the Request proxies alone when the toggle is off', function () {
     expect(Request::getTrustedProxies())->toBe([]);
 });
 
-it('schedules cloudflare:ips and cloudflare:expire once, also when the Schedule was resolved first', function () {
+it('schedules cloudflare:ips, cloudflare:expire and the rule refresh once, also when the Schedule was resolved first', function () {
     $this->app->instance(Illuminate\Contracts\Cache\Factory::class, new Illuminate\Cache\CacheManager(tap(new Illuminate\Container\Container(), function ($c) {
         $c['config'] = ['cache.default' => 'array', 'cache.stores.array' => ['driver' => 'array']];
     })));
@@ -252,6 +252,28 @@ it('schedules cloudflare:ips and cloudflare:expire once, also when the Schedule 
         ->and($events[0]->expression)->toBe('17 4 * * *')
         ->and($expire)->toHaveCount(1)
         ->and($expire[0]->expression)->toBe('*/5 * * * *');
+
+    $rules = array_values(array_filter($schedule->events(), fn ($e) => $e->description === 'cloudflare:rules'));
+
+    expect($rules)->toHaveCount(1)
+        ->and($rules[0]->expression)->toBe('23 * * * *')
+        ->and($rules[0]->command)->toContain('cloudflare:rules')->toContain('--refresh')->not->toContain('--apply');
+});
+
+it('does not schedule the rule refresh when rules.auto_refresh is off', function () {
+    config(['cms.settings.aCloudflare.rules.auto_refresh' => false]);
+    $this->app->instance(Illuminate\Contracts\Cache\Factory::class, new Illuminate\Cache\CacheManager(tap(new Illuminate\Container\Container(), function ($c) {
+        $c['config'] = ['cache.default' => 'array', 'cache.stores.array' => ['driver' => 'array']];
+    })));
+    $this->app->singleton(Illuminate\Console\Scheduling\Schedule::class, fn () => new Illuminate\Console\Scheduling\Schedule());
+
+    $provider = new aCloudflareServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    $names = array_column($this->app->make(Illuminate\Console\Scheduling\Schedule::class)->events(), 'description');
+
+    expect($names)->toContain('cloudflare:ips')->not->toContain('cloudflare:rules');
 });
 
 it('shows what the site sees, before and after the override', function () {

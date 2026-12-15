@@ -111,6 +111,9 @@ return [
     'rules' => [
         // Seconds the edge keeps a cached HTML page; content changes purge it sooner.
         'edge_ttl' => 7200,
+        // Every hour (CMS scheduler), add exclusions that installed packages ask for and a live rule lacks.
+        // Nothing else is changed without an Apply, and no rule is created.
+        'auto_refresh' => true,
         // Do not edge-cache requests carrying utm_* or gclid: origin code that captures them
         // (sCommerce's sc_marketing cookie) never runs on a cache hit.
         'bypass_marketing' => true,

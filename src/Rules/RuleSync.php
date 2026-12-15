@@ -181,6 +181,112 @@ class RuleSync
     }
 
     /**
+     * The scheduled update of rules that are already live: a package installed or updated since the
+     * last Apply may serve new endpoints that must not be cached. Sends a zone's rules only when the
+     * live ones differ from the plan by missing exclusions and nothing else, so it can only cache
+     * less. Anything else (settings, hosts, an exclusion gone because a package did not answer, a
+     * rule removed or edited in the dashboard) is `manual`: it waits for a person's Apply.
+     *
+     * @return list<array{zone: string, status: string, changes: array<string, string>, error?: string}> the zones out of date only
+     */
+    public function refresh(?string $zone = null): array
+    {
+        $live = array_filter(self::state(), static fn ($z) => is_array($z) && ($z['active'] ?? false) === true);
+        $results = [];
+
+        foreach ($live === [] ? [] : $this->preview($zone) as $plan) {
+            $applied = $live[$plan['zone']] ?? null;
+
+            if ($applied === null || ($applied['hash'] ?? null) === $plan['hash']) {
+                continue;
+            }
+
+            try {
+                $safe = !$plan['too_long'] && $this->onlyMissesExclusions($plan, ($applied['uncached'] ?? false) === true);
+            } catch (ApiException $e) {
+                $results[] = ['zone' => $plan['zone'], 'status' => 'failed', 'changes' => [], 'error' => $e->getMessage()];
+                continue;
+            }
+
+            $results[] = $safe
+                ? $this->applyZone($plan['zone'], $plan['rules'], $plan['hash'], $plan['mode'], $plan['response_rules'])
+                : ['zone' => $plan['zone'], 'status' => 'manual', 'changes' => []];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Whether the rules live in the zone are the planned ones, except that the HTML rule lacks some
+     * of the planned exclusions: built again without those, the plan must give the live expression.
+     *
+     * @param array<string, mixed> $plan
+     * @throws ApiException
+     */
+    private function onlyMissesExclusions(array $plan, bool $uncached): bool
+    {
+        if ($plan['mode'] !== PathPlan::DENY) {
+            return false;
+        }
+
+        $phases = new PhaseRules($this->client());
+        $live = self::owned($phases->entrypoint($plan['zone'], CacheRuleBuilder::PHASE), CacheRuleBuilder::REFS);
+        $expression = $live[CacheRuleBuilder::REF_HTML][0]['expression'] ?? null;
+
+        if (!is_string($expression)) {
+            return false;
+        }
+
+        $known = [];
+
+        foreach ($plan['bypass'] as $kind => $values) {
+            $known[$kind] = array_values(array_filter($values, static fn (string $value) => str_contains($expression, CacheRuleBuilder::clause($kind, $value))));
+        }
+
+        $before = PathPlan::choose($this->builder(), $plan['hosts'], $known + ['keep' => $plan['keep']], static fn () => 0, static fn () => [], PathPlan::DENY, 0);
+        $wanted = $plan['rules'];
+        $wanted[0]['expression'] = $before['expression'];
+
+        return self::same($live, $wanted)
+            && (($plan['response_rules'] === [] && !$uncached)
+                || self::same(self::owned($phases->entrypoint($plan['zone'], CacheRuleBuilder::RESPONSE_PHASE), CacheRuleBuilder::RESPONSE_REFS), $plan['response_rules']));
+    }
+
+    /**
+     * @param list<string> $refs
+     * @return array<string, list<array<string, mixed>>> the package's rules of a ruleset by ref
+     */
+    private static function owned(?array $ruleset, array $refs): array
+    {
+        $rules = [];
+
+        foreach (is_array($ruleset['rules'] ?? null) ? $ruleset['rules'] : [] as $rule) {
+            if (PhaseRules::owned($rule, $refs)) {
+                $rules[(string) $rule['ref']][] = $rule;
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * @param array<string, list<array<string, mixed>>> $live
+     * @param list<array<string, mixed>> $wanted
+     */
+    private static function same(array $live, array $wanted): bool
+    {
+        foreach ($wanted as $rule) {
+            $found = $live[$rule['ref']] ?? [];
+
+            if (count($found) !== 1 || PhaseRules::comparable($found[0]) !== PhaseRules::comparable($rule)) {
+                return false;
+            }
+        }
+
+        return count($live) === count($wanted);
+    }
+
+    /**
      * When a live rule lists the cached pages, a page that appears, disappears or moves changes
      * the rule: queue a re-sync (deduplicated while queued). Editing a page changes nothing here.
      */

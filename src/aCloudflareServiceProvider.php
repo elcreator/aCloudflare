@@ -172,7 +172,7 @@ class aCloudflareServiceProvider extends ServiceProvider
 
     /**
      * Through the CMS scheduler (`schedule:run`): `cloudflare:ips` daily, `cloudflare:expire`
-     * every five minutes. Each added once per Schedule, also when the Schedule was resolved
+     * every five minutes, `cloudflare:rules --refresh` hourly (`rules.auto_refresh`). Each added once per Schedule, also when the Schedule was resolved
      * before this boot.
      */
     protected function scheduleCommands(): void
@@ -196,6 +196,10 @@ class aCloudflareServiceProvider extends ServiceProvider
 
             if (!isset($present[ExpireCommand::NAME])) {
                 $schedule->command(ExpireCommand::NAME)->everyFiveMinutes()->withoutOverlapping()->name(ExpireCommand::NAME);
+            }
+
+            if (Config::rulesAutoRefresh() && !isset($present[RulesCommand::NAME])) {
+                $schedule->command(RulesCommand::NAME, ['--refresh'])->hourlyAt(23)->withoutOverlapping()->name(RulesCommand::NAME);
             }
         };
 

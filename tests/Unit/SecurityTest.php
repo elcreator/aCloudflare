@@ -127,11 +127,11 @@ it('builds the skip, allowlist, probe and login rules locally, skipping only thi
     $login = $plan['phases'][WafTemplates::PHASE_RATELIMIT][0];
 
     expect($history)->toBe([])
-        ->and($plan['skip_paths'])->toBe(['/_cb/apple', '/afina/webhooks/*', '/management-api/*'])
+        ->and($plan['skip_paths'])->toBe(['/_cb/apple', '/_cb/apple/', '/afina/webhooks/*', '/management-api/*'])
         ->and($skip['ref'])->toBe(WafTemplates::REF_SKIP)
         ->and($skip['action'])->toBe('skip')
         ->and($skip['action_parameters'])->toBe(WafTemplates::SKIP_PARAMETERS)
-        ->and($skip['expression'])->toBe('(http.host in ' . ACF_SEC_HOSTS . ' and (http.request.uri.path eq "/_cb/apple" or starts_with(http.request.uri.path, "/afina/webhooks/") or starts_with(http.request.uri.path, "/management-api/")))')
+        ->and($skip['expression'])->toBe('(http.host in ' . ACF_SEC_HOSTS . ' and (http.request.uri.path in {"/_cb/apple" "/_cb/apple/"} or starts_with(http.request.uri.path, "/afina/webhooks/") or starts_with(http.request.uri.path, "/management-api/")))')
         ->and($skip['expression'])->not->toContain('"/manager')
         ->and($skip['expression'])->not->toContain('"/manag"')
         ->and($skip['expression'])->not->toContain('/account')

@@ -27,7 +27,8 @@ use Illuminate\Support\Facades\Schema;
  * it receives is `{zone: ?string, hosts: list<string>}`.
  *
  * Under sLang the page paths (documents and the person's list) are listed under every front
- * language ({@see Languages}); package routes and listener answers are not language-routed.
+ * language ({@see Languages}); package routes and listener answers are not language-routed, but
+ * their exact paths are excluded with and without a trailing slash.
  */
 class BypassRegistry
 {
@@ -111,9 +112,14 @@ class BypassRegistry
         }
 
         $clean = [];
+        $overrides = Overrides::get();
 
         foreach ($sources as $name => $entries) {
             $entries = self::clean($entries);
+
+            if (!in_array($name, ['core', ...self::PAGE_SOURCES], true)) {
+                $entries['paths'] = self::slashed($entries['paths'], $overrides['cache']);
+            }
 
             if ($entries['paths'] !== [] || $entries['cookies'] !== [] || $entries['query_params'] !== []) {
                 $clean[$name] = $entries;
@@ -133,7 +139,7 @@ class BypassRegistry
             sort($merged[$kind]);
         }
 
-        $applied = Overrides::apply($merged, Overrides::get());
+        $applied = Overrides::apply($merged, $overrides);
 
         // the manager, the installer and the session cookies stay excluded whatever was overridden
         foreach (self::KINDS as $kind) {
@@ -153,6 +159,30 @@ class BypassRegistry
         }
 
         return $applied['bypass'] + ['sources' => $clean, 'removed' => $applied['removed'], 'keep' => $keep, 'page_owners' => array_values(array_unique($owners))];
+    }
+
+    /**
+     * Package endpoints with their trailing-slash form: a site may redirect `/x` to `/x/`, and the
+     * answer there must not be cached either. Not for files, nor for a path a person chose to cache.
+     *
+     * @param list<string> $paths
+     * @param list<string> $cached
+     * @return list<string>
+     */
+    private static function slashed(array $paths, array $cached): array
+    {
+        $out = $paths;
+
+        foreach ($paths as $path) {
+            if (!str_ends_with($path, '*') && !str_ends_with($path, '/') && !str_contains(basename($path), '.')
+                && !in_array($path, $cached, true) && !PathPlan::excluded($path . '/', $paths)) {
+                $out[] = $path . '/';
+            }
+        }
+
+        sort($out);
+
+        return $out;
     }
 
     private function languages(): ?Languages

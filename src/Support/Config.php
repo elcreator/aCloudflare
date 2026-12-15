@@ -275,6 +275,12 @@ final class Config
         return max(60, (int) static::get('rules.edge_ttl', 7200));
     }
 
+    /** Every hour, add exclusions of installed packages that a live rule lacks (see RuleSync::refresh()). */
+    public static function rulesAutoRefresh(): bool
+    {
+        return (bool) static::get('rules.auto_refresh', true);
+    }
+
     /** Bypass the cache for requests with utm_* / gclid, so code reading them on the origin still runs. */
     public static function rulesBypassMarketing(): bool
     {

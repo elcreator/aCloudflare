@@ -104,8 +104,15 @@ rule that matched `GET` only made every URL purge a silent no-op (the API still 
 ```sh
 php artisan cloudflare:rules              # preview the rule per zone (no API call)
 php artisan cloudflare:rules --apply      # create or update it (--queue to run it from the queue)
+php artisan cloudflare:rules --refresh    # add exclusions a live rule lacks (runs every hour by itself)
 php artisan cloudflare:rules --remove     # delete it
 ```
+
+A package installed or updated after the last Apply may serve new endpoints that must not be cached. Every hour the CMS
+scheduler (`* * * * * php artisan schedule:run`) runs `--refresh`: it adds the missing exclusions to rules that are
+already live. It only ever adds exclusions. It never creates a rule, and any other difference (a changed setting or
+host, an exclusion that is gone, a rule edited in the dashboard) stays "Differs from the preview" until you apply it.
+Turn it off with `rules.auto_refresh`. Firewall rules are not refreshed: apply those yourself.
 
 The same is on the module's Cache rules tab, and available to AI agents as `cloudflare.rules.sync` (eMCP). The rule carries
 the ref `acloudflare_html`; only that rule (and the optional static file rule `acloudflare_static`, `rules.static`) is
@@ -117,7 +124,7 @@ session name, `modx_remember_manager`) or `utm_*` / `gclid` (`rules.bypass_marke
 installed package (sCommerce, aSocial, sMultisite, aMount, sApi, eMCP, aFina, aVoucher), or match the list on the Cache
 rules tab. Other packages add their own exclusions by listening to the string event `aCloudflare.CollectBypass`
 (`{zone, hosts}`) and returning `{paths: [], cookies: [], query_params: [], source: 'name'}`; a path ending in `*` is a
-prefix.
+prefix. An exact path of a package is excluded with and without a trailing slash, since a site may redirect one to the other.
 
 ### Documents Evo does not cache
 

@@ -11,7 +11,8 @@ use Illuminate\Console\Command;
 
 /**
  * `cloudflare:rules`: show the cache rules the package would send (default, no API call), apply
- * them now or through the queue, or remove them. Only the package's own rules are ever touched.
+ * them now or through the queue, or remove them. `--refresh` runs every hour from the scheduler
+ * (`rules.auto_refresh`). Only the package's own rules are ever touched.
  */
 class RulesCommand extends Command
 {
@@ -20,6 +21,7 @@ class RulesCommand extends Command
     protected $signature = 'cloudflare:rules
         {--preview : Show the rules that would be sent (the default)}
         {--apply : Create or update the rules in every mapped zone}
+        {--refresh : Add exclusions missing from rules already live; any other difference waits for --apply}
         {--remove : Delete the package\'s rules}
         {--queue : With --apply, push the sync to the queue instead of running it now}
         {--zone= : Only this zone id}';
@@ -38,8 +40,16 @@ class RulesCommand extends Command
             return self::SUCCESS;
         }
 
-        if ($this->option('apply') || $this->option('remove')) {
-            $results = $this->option('remove') ? $sync->remove($zone) : $sync->apply($zone);
+        $refresh = $this->option('refresh') && !$this->option('apply') && !$this->option('remove');
+
+        if ($refresh || $this->option('apply') || $this->option('remove')) {
+            $results = $refresh ? $sync->refresh($zone) : ($this->option('remove') ? $sync->remove($zone) : $sync->apply($zone));
+
+            if ($refresh && $results === []) {
+                $this->line('No live rule is out of date.');
+
+                return self::SUCCESS;
+            }
 
             if ($results === []) {
                 $this->warn('No mapped zone.');

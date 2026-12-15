@@ -136,12 +136,11 @@ final class CacheRuleBuilder
         $visitor = [];
 
         foreach ($bypass['cookies'] ?? [] as $cookie) {
-            $visitor[] = 'http.cookie contains ' . self::quote($cookie);
+            $visitor[] = self::clause('cookies', $cookie);
         }
 
         foreach ($bypass['query_params'] ?? [] as $param) {
-            // utm_* matches any utm_ name; a plain name is matched with its "=", so "page" does not catch "homepage=".
-            $visitor[] = 'http.request.uri.query contains ' . self::quote(str_ends_with($param, '*') ? substr($param, 0, -1) : $param . '=');
+            $visitor[] = self::clause('query_params', $param);
         }
 
         $paths = $allow !== null ? [] : self::pathClauses($bypass['paths'] ?? []);
@@ -175,7 +174,7 @@ final class CacheRuleBuilder
 
         foreach ($paths as $path) {
             if (str_ends_with($path, '*')) {
-                $clauses[] = 'starts_with(http.request.uri.path, ' . self::quote(substr($path, 0, -1)) . ')';
+                $clauses[] = self::clause('paths', $path);
             } else {
                 $exact[] = $path;
             }
@@ -188,6 +187,19 @@ final class CacheRuleBuilder
         }
 
         return $clauses;
+    }
+
+    /** One exclusion as it appears in the expression; an exact path is a member of the path set. */
+    public static function clause(string $kind, string $value): string
+    {
+        $prefix = str_ends_with($value, '*');
+
+        return match ($kind) {
+            'cookies' => 'http.cookie contains ' . self::quote($value),
+            // utm_* matches any utm_ name; a plain name is matched with its "=", so "page" does not catch "homepage=".
+            'query_params' => 'http.request.uri.query contains ' . self::quote($prefix ? substr($value, 0, -1) : $value . '='),
+            default => $prefix ? 'starts_with(http.request.uri.path, ' . self::quote(substr($value, 0, -1)) . ')' : self::quote($value),
+        };
     }
 
     /** Whether a path is covered by an entry (exact, or a prefix ending in `*`). */

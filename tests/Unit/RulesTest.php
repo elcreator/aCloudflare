@@ -95,7 +95,7 @@ it('builds the expression from the core, marketing, adapters, listeners and the 
         ->and($expression)->toContain('http.cookie contains "modx_remember_manager"')
         ->and($expression)->toContain('http.request.uri.query contains "utm_"')
         ->and($expression)->toContain('http.request.uri.query contains "gclid="')
-        ->and($expression)->toContain('http.request.uri.path in {"/_ms-run" "/_ms-run-logout" "/_ms-sso" "/_ms-sso-logout" "/install" "/manager"}')
+        ->and($expression)->toContain('http.request.uri.path in {"/_ms-run" "/_ms-run-logout" "/_ms-run-logout/" "/_ms-run/" "/_ms-sso" "/_ms-sso-logout" "/_ms-sso-logout/" "/_ms-sso/" "/install" "/manager"}')
         ->and($expression)->toContain('starts_with(http.request.uri.path, "/afina/webhooks/")')
         ->and($expression)->not->toContain('/ads.txt')
         ->and($expression)->not->toContain('/api/form.json')
@@ -130,10 +130,27 @@ it('drops entries that could break out of the expression or are not valid for th
 
     $merged = (new BypassRegistry(new Adapters(static fn () => false), static fn () => []))->collect();
 
-    expect($merged['sources']['event:0'])->toBe(['paths' => ['/ok'], 'cookies' => ['good_cookie'], 'query_params' => ['fine', 'pre_*']])
+    expect($merged['sources']['event:0'])->toBe(['paths' => ['/ok', '/ok/'], 'cookies' => ['good_cookie'], 'query_params' => ['fine', 'pre_*']])
         ->and(BypassRegistry::normalize('paths', 'https://example.com/hook/x'))->toBe('/hook/x')
         ->and(BypassRegistry::normalize('paths', 'asocialauth/*'))->toBe('/asocialauth/*')
         ->and(CacheRuleBuilder::quote('a"b\\c'))->toBe('"a\\"b\\\\c"');
+});
+
+it('excludes a package endpoint with and without a trailing slash, but not files, covered paths, the person\'s list or a path kept cached', function () {
+    $this->app->make('events')->listen(BypassRegistry::EVENT, fn () => [
+        'source' => 'pkg',
+        'paths' => ['/pkg/callback', '/pkg/done/', '/pkg/e.js', '/hook', '/hook/*', '/kept'],
+    ]);
+    BypassRegistry::saveUser(['paths' => ['/cart'], 'cookies' => [], 'query_params' => []]);
+    Overrides::put(['cache' => ['/kept'], 'cookies' => [], 'query_params' => []]);
+
+    $collected = (new BypassRegistry(new Adapters(static fn () => false), static fn () => []))->collect();
+
+    expect($collected['sources']['event:pkg']['paths'])->toBe(['/hook', '/hook/*', '/kept', '/pkg/callback', '/pkg/callback/', '/pkg/done/', '/pkg/e.js'])
+        ->and($collected['paths'])->toContain('/pkg/callback/')->toContain('/cart')
+        ->and($collected['paths'])->not->toContain('/cart/')
+        ->and($collected['paths'])->not->toContain('/manager/')
+        ->and($collected['paths'])->not->toContain('/kept');
 });
 
 it('suggests documents that are not text/html or not cacheable, and lists published pages without weblinks', function () {
@@ -470,6 +487,113 @@ it('round-trips the response rule against the fake API', function () {
     expect($first[0]['changes'])->toBe([CacheRuleBuilder::REF_HTML => 'created', CacheRuleBuilder::REF_UNCACHED => 'created'])
         ->and($second[0]['status'])->toBe('unchanged')
         ->and($sync->preview()[0]['hash'])->toBe(RuleSync::state()[ACF_EZ1]['hash']);
+});
+
+// ---------------------------------------------------------------- refresh
+
+/** A package that starts asking for exclusions after the rule was applied. */
+function acfNewPackage(array $answer): void
+{
+    \Illuminate\Container\Container::getInstance()->make('events')->listen(BypassRegistry::EVENT, static fn () => ['source' => 'later'] + $answer);
+}
+
+it('refreshes a live rule with the exclusions a new package asks for, and then has nothing to do', function () {
+    config(['cms.settings.aCloudflare.rules.uncached_header' => true]);
+    $fake = new FakeCloudflare(null, [ACF_EZ1 => 'example.com']);
+    $fake->cacheRulesets[ACF_EZ1] = acfRuleset([ACF_HUMAN_RULE]);
+    $sync = acfRuleSync([], $history, [ACF_EZ1], null, null, $fake);
+    $sync->apply();
+    $idle = $sync->refresh();
+    acfNewPackage(['paths' => ['/later/callback', '/later/hooks/*'], 'cookies' => ['later_sid'], 'query_params' => ['later']]);
+
+    $refreshed = $sync->refresh();
+    $rules = $fake->cacheRulesets[ACF_EZ1]['rules'];
+
+    expect($idle)->toBe([])
+        ->and($refreshed[0]['status'])->toBe('changed')
+        ->and($refreshed[0]['changes'])->toBe([CacheRuleBuilder::REF_HTML => 'updated'])
+        ->and($rules[0]['expression'])->toBe($sync->preview()[0]['expression'])
+        ->and($rules[0]['expression'])->toContain('"/later/callback" "/later/callback/"')->toContain('"/later/hooks/"')->toContain('"later_sid"')->toContain('"later="')
+        ->and($rules[1])->toBe(ACF_HUMAN_RULE)
+        ->and($sync->refresh())->toBe([]);
+});
+
+it('refreshes a rule that keeps a path cached under an excluded prefix', function () {
+    $this->app->make('events')->listen(BypassRegistry::EVENT, static fn () => ['source' => 'pkg', 'paths' => ['/pkg/*']]);
+    Overrides::put(['cache' => ['/pkg/page'], 'cookies' => [], 'query_params' => []]);
+    $fake = new FakeCloudflare(null, [ACF_EZ1 => 'example.com']);
+    $sync = acfRuleSync([], $history, [ACF_EZ1], null, null, $fake);
+    $sync->apply();
+    acfNewPackage(['paths' => ['/later/callback']]);
+
+    expect($sync->refresh()[0]['status'])->toBe('changed')
+        ->and($fake->cacheRulesets[ACF_EZ1]['rules'][0]['expression'])->toContain('"/pkg/page"')->toContain('"/later/callback/"');
+});
+
+it('leaves any other difference to a person: an exclusion gone, a setting, a rule edited, removed or listing pages', function (Closure $change) {
+    $answer = ['paths' => ['/pkg/callback']];
+    $this->app->make('events')->listen(BypassRegistry::EVENT, static function () use (&$answer) {
+        return ['source' => 'pkg'] + $answer;
+    });
+    $fake = new FakeCloudflare(null, [ACF_EZ1 => 'example.com']);
+    $sync = acfRuleSync([], $history, [ACF_EZ1], null, null, $fake);
+    $sync->apply();
+    acfNewPackage(['paths' => ['/later/callback']]);
+    $change($fake, $answer);
+    $before = $fake->cacheRulesets[ACF_EZ1];
+    $state = RuleSync::state();
+
+    expect($sync->refresh())->toBe([['zone' => ACF_EZ1, 'status' => 'manual', 'changes' => []]])
+        ->and($fake->cacheRulesets[ACF_EZ1])->toBe($before)
+        ->and(RuleSync::state())->toBe($state);
+})->with([
+    'exclusion gone' => [function ($fake, &$answer) { $answer = []; }],
+    'edge ttl' => [function () { config(['cms.settings.aCloudflare.rules.edge_ttl' => 600]); }],
+    'static rule switched on' => [function () { config(['cms.settings.aCloudflare.rules.static.enabled' => true]); }],
+    'response rule not applied yet' => [function () { config(['cms.settings.aCloudflare.rules.uncached_header' => true]); }],
+    'rule edited' => [function ($fake) { $fake->cacheRulesets[ACF_EZ1]['rules'][0]['expression'] = '(http.host eq "example.com")'; }],
+    'rule disabled' => [function ($fake) { $fake->cacheRulesets[ACF_EZ1]['rules'][0]['enabled'] = false; }],
+    'rule removed' => [function ($fake) { $fake->cacheRulesets[ACF_EZ1]['rules'] = []; }],
+    'too long' => [function () { config(['cms.settings.aCloudflare.rules.max_expression' => 256]); }],
+]);
+
+it('never creates a rule where none is live, and calls nothing then', function () {
+    $sync = acfRuleSync([], $history);
+
+    expect($sync->refresh())->toBe([]);
+
+    State::put(RuleSync::STATE, ['zones' => [ACF_EZ1 => ['active' => false, 'hash' => null]]]);
+
+    expect($sync->refresh())->toBe([])
+        ->and($history)->toBe([]);
+});
+
+it('reports a zone it cannot read as failed and keeps the recorded state', function () {
+    State::put(RuleSync::STATE, ['zones' => [ACF_EZ1 => ['active' => true, 'hash' => 'old']]]);
+    $sync = acfRuleSync([acfCfError(403, 10000, 'Authentication error')], $history);
+
+    expect($sync->refresh()[0]['status'])->toBe('failed')
+        ->and(RuleSync::state()[ACF_EZ1])->toBe(['active' => true, 'hash' => 'old'])
+        ->and(count($history))->toBe(1);
+});
+
+it('refreshes from cloudflare:rules --refresh', function () {
+    $fake = new FakeCloudflare(null, [ACF_EZ1 => 'example.com']);
+    $sync = acfRuleSync([], $history, [ACF_EZ1], null, null, $fake);
+    $run = function (): array {
+        $command = new RulesCommand();
+        $command->setLaravel($this->app);
+
+        return [$command->run(new ArrayInput(['--refresh' => true]), $out = new BufferedOutput()), $out->fetch()];
+    };
+
+    [$code, $text] = $run();
+    expect($code)->toBe(0)->and($text)->toContain('No live rule is out of date.')->and($fake->cacheRulesets[ACF_EZ1]['rules'] ?? [])->toBe([]);
+
+    $sync->apply();
+    acfNewPackage(['paths' => ['/later/callback']]);
+    [$code, $text] = $run();
+    expect($code)->toBe(0)->and($text)->toContain(ACF_EZ1 . ': changed (acloudflare_html updated)');
 });
 
 // ---------------------------------------------------------------- job, command
