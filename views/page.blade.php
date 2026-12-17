@@ -8,7 +8,7 @@
     $state = static fn ($value) => $value === true ? 'yes' : ($value === false ? 'no' : 'unknown');
 @endphp
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="{{ $theme['classes'] }}" data-theme="{{ $theme['theme'] }}" data-theme-mode="{{ $theme['mode'] }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,51 +17,70 @@
         @include('evo::partials.assets')
     @endif
     <style>
-        .acf { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2933; margin: 0; padding: 16px 20px 40px; background: #f5f6f8; }
+        {{-- body.acf, not .acf: evo-ui's `.evo-ui-page body` sets text and background and would win otherwise.
+             Its `height: 100%` is undone too, or the bottom padding ends up behind the content.
+             The mode comes from the server and is kept up to date by evo-ui's script. --}}
+        body.acf {
+            color-scheme: light;
+            --acf-bg: #f5f6f8; --acf-card: #fff; --acf-text: #1f2933; --acf-soft: #52606d; --acf-muted: #6b7785;
+            --acf-line: #e1e4e8; --acf-row: #eef0f2; --acf-edge: #c3c9d0; --acf-input: #fff; --acf-button: #fff; --acf-chip: #e4e7eb;
+            --acf-yes-bg: #d5f5e3; --acf-yes: #1e5c34; --acf-no-bg: #fbe3e1; --acf-no: #8a271e; --acf-warn-bg: #fff3cd; --acf-warn: #5c4400;
+            --acf-track: #fde3cc;
+        }
+        body.acf[data-theme-mode="dark"] {
+            color-scheme: dark;
+            --acf-bg: var(--evo-ui-bg, #212328); --acf-card: var(--evo-ui-surface, #2a2e36); --acf-text: var(--evo-ui-text, #e4e6ea);
+            --acf-soft: #b6bcc6; --acf-muted: #a0a7b2;
+            --acf-line: var(--evo-ui-border, #414449); --acf-row: #3a3f49; --acf-edge: #565d69; --acf-input: var(--acf-card); --acf-button: #3a404b; --acf-chip: #454b57;
+            --acf-yes-bg: #1f4a30; --acf-yes: #b5ecc8; --acf-no-bg: #5c2522; --acf-no: #ffd0cb; --acf-warn-bg: #54430f; --acf-warn: #ffe7a3;
+            --acf-track: #5d3d1f;
+        }
+        body.acf { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--acf-text); margin: 0; padding: 16px 20px; background: var(--acf-bg); box-sizing: border-box; height: auto; min-height: 100vh; }
         .acf h1 { font-size: 20px; margin: 0 0 12px; }
         .acf h2 { font-size: 15px; margin: 0 0 10px; }
-        .acf-tabs { display: flex; gap: 2px; border-bottom: 1px solid #d5d9df; margin-bottom: 16px; flex-wrap: wrap; }
-        .acf-tabs button { border: 0; background: none; padding: 8px 14px; cursor: pointer; font: inherit; color: #52606d; border-bottom: 2px solid transparent; }
-        .acf-tabs button[aria-selected="true"] { color: #1f2933; border-bottom-color: #f38020; font-weight: 600; }
+        .acf-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--acf-line); margin-bottom: 16px; flex-wrap: wrap; }
+        .acf-tabs button { border: 0; background: none; padding: 8px 14px; cursor: pointer; font: inherit; color: var(--acf-soft); border-bottom: 2px solid transparent; }
+        .acf-tabs button[aria-selected="true"] { color: var(--acf-text); border-bottom-color: #f38020; font-weight: 600; }
         .acf-panel[hidden] { display: none; }
         .acf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-        .acf-card { background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 14px 16px; }
+        .acf-card { background: var(--acf-card); border: 1px solid var(--acf-line); border-radius: 6px; padding: 14px 16px; }
         .acf-wide { grid-column: 1 / -1; }
         .acf dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
-        .acf dt { color: #52606d; }
+        .acf dt { color: var(--acf-soft); }
         .acf dd { margin: 0; word-break: break-word; }
         .acf table { width: 100%; border-collapse: collapse; }
-        .acf th, .acf td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef0f2; vertical-align: top; }
-        .acf th { color: #52606d; font-weight: 600; }
-        .acf pre { white-space: pre-wrap; word-break: break-all; background: #f5f6f8; padding: 8px; border-radius: 4px; margin: 0 0 10px; }
+        .acf th, .acf td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--acf-row); vertical-align: top; }
+        .acf th { color: var(--acf-soft); font-weight: 600; }
+        .acf pre { white-space: pre-wrap; word-break: break-all; background: var(--acf-bg); padding: 8px; border-radius: 4px; margin: 0 0 10px; }
         .acf .acf-snippet pre { max-height: 360px; overflow: auto; margin-top: 6px; }
         .acf code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
-        .acf textarea, .acf input[type=text], .acf input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #c3c9d0; border-radius: 4px; }
-        .acf select, .acf input[type=number] { font: inherit; padding: 5px 6px; border: 1px solid #c3c9d0; border-radius: 4px; }
+        .acf textarea, .acf input[type=text], .acf input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; color: var(--acf-text); background: var(--acf-input); border: 1px solid var(--acf-edge); border-radius: 4px; }
+        .acf select, .acf input[type=number] { font: inherit; padding: 5px 6px; color: var(--acf-text); background: var(--acf-input); border: 1px solid var(--acf-edge); border-radius: 4px; }
         .acf textarea { min-height: 80px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+        .acf form > input + input { margin-top: 8px; }
         .acf .acf-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
-        .acf button.acf-btn { font: inherit; padding: 6px 12px; border-radius: 4px; border: 1px solid #c3c9d0; background: #fff; cursor: pointer; }
-        .acf button.acf-primary { background: #f38020; border-color: #f38020; color: #fff; }
+        .acf button.acf-btn { font: inherit; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--acf-edge); color: var(--acf-text); background: var(--acf-button); cursor: pointer; }
+        .acf button.acf-primary { background: #bf5300; border-color: #bf5300; color: #fff; }
         .acf button.acf-danger { background: #c0392b; border-color: #c0392b; color: #fff; }
         .acf button:disabled { opacity: .55; cursor: not-allowed; }
-        .acf .acf-muted { color: #7b8794; }
-        .acf .acf-badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; background: #e4e7eb; }
-        .acf .acf-yes, .acf .acf-done { background: #d5f5e3; color: #1e6b3a; }
-        .acf .acf-no, .acf .acf-failed { background: #fbe3e1; color: #9b2c22; }
-        .acf .acf-unknown, .acf .acf-queued, .acf .acf-running { background: #fff3cd; color: #7a5b00; }
-        .acf .acf-notice { padding: 8px 12px; border-radius: 4px; margin: 0 0 12px; background: #fff3cd; color: #5c4400; }
-        .acf .acf-error { background: #fbe3e1; color: #7d241b; }
-        .acf .acf-ok { background: #d5f5e3; color: #1e5c34; }
+        .acf .acf-muted { color: var(--acf-muted); }
+        .acf .acf-badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; color: var(--acf-text); background: var(--acf-chip); }
+        .acf .acf-yes, .acf .acf-done { background: var(--acf-yes-bg); color: var(--acf-yes); }
+        .acf .acf-no, .acf .acf-failed { background: var(--acf-no-bg); color: var(--acf-no); }
+        .acf .acf-unknown, .acf .acf-queued, .acf .acf-running { background: var(--acf-warn-bg); color: var(--acf-warn); }
+        .acf .acf-notice { padding: 8px 12px; border-radius: 4px; margin: 0 0 12px; background: var(--acf-warn-bg); color: var(--acf-warn); }
+        .acf .acf-error { background: var(--acf-no-bg); color: var(--acf-no); }
+        .acf .acf-ok { background: var(--acf-yes-bg); color: var(--acf-yes); }
         .acf .acf-message[hidden] { display: none; }
         .acf h3 { font-size: 13.5px; margin: 14px 0 6px; }
         .acf .acf-rule-list table { margin-bottom: 6px; }
         .acf .acf-rule-list td:last-child { width: 1%; white-space: nowrap; text-align: right; }
         .acf .acf-rule-list input[data-acf-filter] { margin: 0 0 6px; }
         .acf button.acf-part { padding: 1px 8px; font-weight: 600; min-width: 34px; }
-        .acf .acf-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: #eef0f2; color: #52606d; }
+        .acf .acf-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: var(--acf-chip); color: var(--acf-text); }
     </style>
 </head>
-<body class="acf {{ $theme['classes'] ?? '' }}" data-base-url="{{ $baseUrl }}" data-csrf="{{ $csrf }}">
+<body class="acf {{ $theme['classes'] }}" data-theme="{{ $theme['theme'] }}" data-theme-mode="{{ $theme['mode'] }}" data-base-url="{{ $baseUrl }}" data-csrf="{{ $csrf }}">
 <h1>{{ $t('module_title') }}</h1>
 
 <div id="acf-message" class="acf-notice acf-message" role="status" hidden></div>
@@ -146,17 +165,13 @@
                 @if ($token['shadowed'])
                     <p class="acf-notice">{{ $t('page_token_shadowed') }}</p>
                 @endif
-                @if ($token['can_save'])
-                    <form data-acf-form="token" autocomplete="off">
-                        <input type="password" name="token" autocomplete="new-password" aria-label="{{ $t('page_token') }}">
-                        <div class="acf-row">
-                            <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
-                            <span class="acf-muted">{{ $t('page_token_file', ['file' => $token['file']]) }}</span>
-                        </div>
-                    </form>
-                @else
-                    <p class="acf-muted">{{ $t('token_file_missing') }}</p>
-                @endif
+                <form data-acf-form="token" autocomplete="off">
+                    <input type="password" name="token" autocomplete="new-password" aria-label="{{ $t('page_token') }}">
+                    <div class="acf-row">
+                        <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
+                        <span class="acf-muted">{{ $t('page_token_file', ['file' => $token['file']]) }}</span>
+                    </div>
+                </form>
             </div>
         @endif
 
@@ -594,18 +609,14 @@
                 @if ($ts['shadowed'])
                     <p class="acf-notice">{{ $t('turnstile_keys_shadowed') }}</p>
                 @endif
-                @if ($ts['can_save'])
-                    <form data-acf-form="turnstile/keys" autocomplete="off">
-                        <input type="text" name="site_key" autocomplete="off" aria-label="{{ $t('turnstile_site_key') }}" placeholder="{{ $t('turnstile_site_key') }}">
-                        <input type="password" name="secret_key" autocomplete="new-password" aria-label="{{ $t('turnstile_secret_key') }}" placeholder="{{ $t('turnstile_secret_key') }}">
-                        <div class="acf-row">
-                            <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
-                            <span class="acf-muted">{{ $t('page_token_file', ['file' => $ts['file']]) }}</span>
-                        </div>
-                    </form>
-                @else
-                    <p class="acf-muted">{{ $t('turnstile_keys_file_missing') }}</p>
-                @endif
+                <form data-acf-form="turnstile/keys" autocomplete="off">
+                    <input type="text" name="site_key" autocomplete="off" aria-label="{{ $t('turnstile_site_key') }}" placeholder="{{ $t('turnstile_site_key') }}">
+                    <input type="password" name="secret_key" autocomplete="new-password" aria-label="{{ $t('turnstile_secret_key') }}" placeholder="{{ $t('turnstile_secret_key') }}">
+                    <div class="acf-row">
+                        <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
+                        <span class="acf-muted">{{ $t('page_token_file', ['file' => $ts['file']]) }}</span>
+                    </div>
+                </form>
             </div>
         @endif
 
@@ -911,7 +922,7 @@
                         <tr>
                             <td><code>{{ $day['date'] }}</code></td>
                             <td>
-                                <div style="background: #fde3cc; height: 10px; width: {{ (float) $day['width'] }}%"><div style="background: #f38020; height: 10px; width: {{ $day['cache_ratio'] === null ? 0 : (float) $day['cache_ratio'] * 100 }}%"></div></div>
+                                <div style="background: var(--acf-track); height: 10px; width: {{ (float) $day['width'] }}%"><div style="background: #f38020; height: 10px; width: {{ $day['cache_ratio'] === null ? 0 : (float) $day['cache_ratio'] * 100 }}%"></div></div>
                                 <span class="acf-muted">{{ $num($day['requests']) }}</span>
                             </td>
                             <td>{{ $pct($day['cache_ratio']) }}</td>

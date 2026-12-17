@@ -254,7 +254,6 @@ final class Dashboard
             'site_key' => (string) $keys->siteKey(),
             'file' => $keys->file(),
             'shadowed' => in_array($source, ['env', 'test'], true),
-            'can_save' => $keys->file() !== '',
             'captcha' => $on && $captcha,
             'forms' => ['asocial' => Config::turnstileForm('asocial'), 'scommerce' => Config::turnstileForm('scommerce')],
         ];
@@ -288,7 +287,6 @@ final class Dashboard
             'file' => $tokens->file(),
             // A token in .env wins over the file: a save from the page would change nothing.
             'shadowed' => $source === 'env',
-            'can_save' => $tokens->file() !== '',
         ];
     }
 

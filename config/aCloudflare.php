@@ -36,9 +36,10 @@ return [
     ],
 
     'token' => [
-        // Absolute path of a file outside the web root holding the API token. Used when
-        // CLOUDFLARE_API_TOKEN is not set in core/custom/.env, and the only place a token saved
-        // from the manager is written to (mode 600). Empty: saving from the manager is refused.
+        // Absolute path of the file holding the API token, outside the web root or under
+        // core/custom/. Used when CLOUDFLARE_API_TOKEN is not set in core/custom/.env, and the only
+        // place a token saved from the manager is written to (mode 600).
+        // Empty: core/custom/acloudflare/.token.
         'file' => '',
         // Seconds a token check (verify + permission probes) stays cached in acf_state.
         'check_ttl' => 3600,
@@ -166,10 +167,11 @@ return [
     'turnstile' => [
         // Cloudflare Turnstile on the manager login (and the opt-in forms below). Needs a site key
         // and a secret: CLOUDFLARE_TURNSTILE_SITE_KEY / CLOUDFLARE_TURNSTILE_SECRET_KEY in
-        // core/custom/.env, or keys_file. Without keys nothing changes.
+        // core/custom/.env, or saved from the Security tab. Without keys nothing changes.
         'enabled' => true,
-        // Absolute path of a JSON file outside the web root ({"site_key": ..., "secret_key": ...}),
-        // written mode 600 when the keys are saved from the manager. Never the database.
+        // Absolute path of the JSON file ({"site_key": ..., "secret_key": ...}) written mode 600 when
+        // the keys are saved from the manager. Never the database.
+        // Empty: core/custom/acloudflare/.turnstile.json.
         'keys_file' => '',
         // Use Cloudflare's dummy keys instead (CI and demos): pass | fail | challenge. '' = real keys.
         'test_keys' => '',

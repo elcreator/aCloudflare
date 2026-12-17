@@ -11,7 +11,7 @@ use RuntimeException;
  *   1. `CLOUDFLARE_API_TOKEN` in the environment (the CMS loads core/custom/.env into it);
  *   2. the same line read straight from core/custom/.env (the CMS caches its environment, so a
  *      line added later is still found);
- *   3. the file named by `token.file` in config, outside the web root.
+ *   3. the file named by `token.file` in config (default core/custom/acloudflare/.token).
  *
  * Never the database, system settings or plugin properties: system settings store unknown POSTed
  * names as plain rows, and plugin properties are a DB column. A token saved from the manager goes

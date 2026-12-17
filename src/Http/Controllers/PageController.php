@@ -32,7 +32,7 @@ final class PageController extends Controller
             'baseUrl' => rtrim($request->getBaseUrl() . $request->getPathInfo(), '/'),
             'csrf' => self::csrfToken(),
             'evoUi' => Ui::hasEvoUi(),
-            'theme' => Ui::evoTheme(),
+            'theme' => Ui::theme(),
         ])->render();
     }
 }

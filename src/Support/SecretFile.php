@@ -5,7 +5,7 @@ namespace Elcreator\aCloudflare\Support;
 use RuntimeException;
 
 /**
- * Writes a secret (the API token, the Turnstile keys) to a file outside the web root, mode 600,
+ * Writes a secret (the API token, the Turnstile keys) to a file outside the web root or under core/custom/, mode 600,
  * atomically. Shared by TokenStore and TurnstileKeys so both refuse the same unsafe paths.
  *
  * Messages are lang keys `<prefix>_file_missing`, `<prefix>_file_public`, `<prefix>_write_failed`.

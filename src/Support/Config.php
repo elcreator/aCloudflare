@@ -75,9 +75,15 @@ final class Config
         return (bool) static::get('api.fake_api', false);
     }
 
+    /**
+     * Where a token saved from the manager goes. The default sits next to core/custom/.env and is
+     * a dotfile like it: the CMS keeps core/ closed, and servers commonly refuse dotfiles too.
+     */
     public static function tokenFile(): string
     {
-        return trim((string) static::get('token.file', ''));
+        $file = trim((string) static::get('token.file', ''));
+
+        return $file !== '' ? $file : Paths::core() . 'custom/acloudflare/.token';
     }
 
     public static function tokenCheckTtl(): int
@@ -90,9 +96,12 @@ final class Config
         return (bool) static::get('turnstile.enabled', true);
     }
 
+    /** Where Turnstile keys saved from the manager go; the same default folder as the token. */
     public static function turnstileKeysFile(): string
     {
-        return trim((string) static::get('turnstile.keys_file', ''));
+        $file = trim((string) static::get('turnstile.keys_file', ''));
+
+        return $file !== '' ? $file : Paths::core() . 'custom/acloudflare/.turnstile.json';
     }
 
     /** pass | fail | challenge, or '' for the real keys. */

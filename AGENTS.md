@@ -102,7 +102,8 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   BEL character). Use the editor tools.
 - **No real Cloudflare API calls in tests**: Guzzle `MockHandler`. Never use API keys found in projects.
 - **Token sources** (`Support\TokenStore`, first wins): process env `CLOUDFLARE_API_TOKEN`, the same line parsed from
-  core/custom/.env (the CMS caches its env), then `token.file` from config. Saving from the manager writes only
+  core/custom/.env (the CMS caches its env), then `token.file` from config (empty =
+  `core/custom/acloudflare/.token`, see `Config::tokenFile()`). Saving from the manager writes only
   `token.file` (atomic, mode 600) and refuses an unset or relative path, `..`, or one under the web root other than
   `core/custom/` (the nearest existing ancestor is canonicalised, so a first save into a new dir is checked too). A .env token
   shadows the file: show `source()`. Logged/thrown API messages replace the token with `[token]`; the token check cache
@@ -184,6 +185,10 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   Manual purges go through `Purger::purge($requests, true)`; an empty outcome list is 422 `nothing`, a refused
   purge is `ok:true` with `failed > 0`. The page is server-rendered; JS posts and reloads (flash in sessionStorage).
   Base URL = path only (`getBaseUrl() . getPathInfo()`): behind Flexible SSL the origin sees http. Views translate through `$t('key')` (= `Lang::get`), which SupportTest scans.
+- **Page colours**: only through the `--acf-*` variables of `page.blade.php` (light values, dark ones under
+  `body.acf[data-theme-mode="dark"]`), and a rule that sets a background also sets the text colour. evo-ui's
+  `.evo-ui-page body` (text, background) and `color-scheme: dark` (inputs, buttons) apply to this page too, also on 3.5.x.
+  `Ui::theme()`: evo-ui's theme, else dark only for the core's `darkness`.
 - **eMCP** (`Mcp\Registration::register()` from `boot()`, not gated on the backend): needs `mcp.enabled`, the
   contract interface and the registry class (names as strings). `cloudflare.status` (read-only, cached check only,
   no paths/token), `cloudflare.purge` (`WritesSite`; `urls` + `host` or `document`; no Purge Everything) and `cloudflare.rules.sync` (`WritesSite`; preview unless `apply: true`, which needs `acloudflare_manage`). Rights
@@ -290,7 +295,8 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   `GET zones/<id>`), not probed; an auth refusal is stored as `read_only` in acf_state `web_analytics`. "Keep one beacon"
   shows when `Signals::vitalsSummary()` returns an array. Endpoints UNVERIFIED.
 - **Turnstile**: keys (`Support\TurnstileKeys`, first complete pair): `turnstile.test_keys` (Cloudflare dummy keys),
-  env/.env `CLOUDFLARE_TURNSTILE_SITE_KEY` + `CLOUDFLARE_TURNSTILE_SECRET_KEY`, then JSON `turnstile.keys_file` (mode 600,
+  env/.env `CLOUDFLARE_TURNSTILE_SITE_KEY` + `CLOUDFLARE_TURNSTILE_SECRET_KEY`, then JSON `turnstile.keys_file`
+  (empty = `core/custom/acloudflare/.turnstile.json`; mode 600,
   same path rules as the token via `SecretFile`). A half pair = off. Off (no keys, `turnstile.enabled` false, package off)
   = every check passes, every widget is ''. `register()` appends `Security\TurnstilePipe` to `cms.auth.pipeline.login`
   once; a flat pipeline list is moved under `*` first (a `login` key in a list makes the core drop the list). The pipe

@@ -7,8 +7,9 @@ override replaces whole top-level keys, so repeat every key of a section you cha
 
 ## API token and permissions
 
-The token is **never** stored in the database. It is read from `CLOUDFLARE_API_TOKEN` in `core/custom/.env`, or from a
-file outside the web root (`token.file`; the Overview tab writes that file, mode 600). Create a scoped **API token**
+Paste the token on the module's **Overview** tab (*Save a token*). It is written to `core/custom/acloudflare/.token`
+(mode 600), **never** to the database; `token.file` names another path, outside the web root or under `core/custom/`.
+`CLOUDFLARE_API_TOKEN` in `core/custom/.env` works too and wins over the file. Create a scoped **API token**
 (*My Profile -> API Tokens -> Create Token -> Custom*), never the Global API Key, limited to the site's zones. Grant
 only what the features you use need:
 

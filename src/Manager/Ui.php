@@ -25,20 +25,33 @@ final class Ui
         }
     }
 
-    /** @return array{classes: string, mode: string}|null evo-ui's theme for the current manager */
-    public static function evoTheme(): ?array
+    /**
+     * The look the page takes: evo-ui's theme when it is installed (its script then follows the
+     * manager's switch), else the core's mode. Only `darkness` is dark there: the core's `dark`
+     * darkens the header and the tree and leaves pages light.
+     *
+     * @return array{classes: string, theme: string, mode: string}
+     */
+    public static function theme(): array
     {
-        if (!self::hasEvoUi()) {
-            return null;
-        }
-
         try {
-            $manager = app('EvoUI\Support\ManagerContext');
-            $theme = (string) $manager->theme();
+            if (self::hasEvoUi()) {
+                $manager = app('EvoUI\Support\ManagerContext');
+                $theme = (string) $manager->theme();
 
-            return ['classes' => (string) $manager->themeClasses($theme), 'mode' => (string) $manager->themeMode($theme)];
+                return [
+                    'classes' => (string) $manager->themeClasses($theme),
+                    'theme' => $theme,
+                    'mode' => (string) $manager->themeMode($theme),
+                ];
+            }
+
+            if (app('ManagerTheme')->getThemeStyle() === 'darkness') {
+                return ['classes' => 'darkness', 'theme' => '', 'mode' => 'dark'];
+            }
         } catch (\Throwable) {
-            return ['classes' => '', 'mode' => ''];
         }
+
+        return ['classes' => '', 'theme' => '', 'mode' => 'light'];
     }
 }

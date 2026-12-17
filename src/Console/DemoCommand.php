@@ -106,10 +106,12 @@ class DemoCommand extends Command
         $file = self::$settingsFile ?? Paths::core() . 'custom/config/cms/settings/aCloudflare.php';
         $current = is_file($file) ? (static fn () => require $file)() : [];
         $current = is_array($current) ? $current : [];
-        $tokenFile = self::$tokenFile ?? Paths::core() . 'custom/acloudflare/demo-token';
+        // The raw setting: Config::tokenFile() would answer the real default path, not the demo's own file.
+        $configured = trim((string) Config::get('token.file', ''));
+        $tokenFile = $configured !== '' ? $configured : (self::$tokenFile ?? Paths::core() . 'custom/acloudflare/demo-token');
 
         $current['api'] = ['fake_api' => true] + (array) ($current['api'] ?? []) + (array) Config::get('api', []);
-        $current['token'] = ['file' => Config::tokenFile() !== '' ? Config::tokenFile() : $tokenFile] + (array) ($current['token'] ?? []) + (array) Config::get('token', []);
+        $current['token'] = ['file' => $tokenFile] + (array) ($current['token'] ?? []) + (array) Config::get('token', []);
         $current['purge'] = (array) ($current['purge'] ?? []) + (array) Config::get('purge', []);
         // ci/demo.sh runs the CMS task worker, also when the build carries sTask.
         $current['queue'] = ['driver' => 'system'] + (array) ($current['queue'] ?? []) + (array) Config::get('queue', []);

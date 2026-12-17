@@ -8,7 +8,9 @@ use Elcreator\aCloudflare\Listeners\DocumentEvents;
 use Elcreator\aCloudflare\Manager\Ui;
 use Elcreator\aCloudflare\Purge\Purger;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\EdgeSettings;
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
@@ -197,7 +199,7 @@ it('labels the connecting address by what it means, not just Cloudflare or not',
     'direct' => [['REMOTE_ADDR' => '198.51.100.7'], '<span class="acf-badge">not through Cloudflare'],
 ]);
 
-it('warns that a token in .env shadows a saved one, and hides the form without a token file', function () {
+it('warns that a token in .env shadows a saved one', function () {
     acfViews($this->app);
     $env = new TokenStore($this->dir . '/none.env', '', $this->dir . '/www', $this->dir . '/www/core/', static fn () => ACF_TOKEN);
     $this->app->instance(TokenStore::class, $env);
@@ -205,8 +207,7 @@ it('warns that a token in .env shadows a saved one, and hides the form without a
     $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
 
     expect($html)->toContain('It wins over the token file')
-        ->toContain('No token file is configured')
-        ->not->toContain('data-acf-form="token"')
+        ->toContain('data-acf-form="token"')
         ->not->toContain(ACF_TOKEN);
 });
 
@@ -375,6 +376,56 @@ it('refuses a malformed token or a missing token file, without echoing the token
     }
 
     expect(is_file($this->tokenFile))->toBeFalse();
+});
+
+it('offers the token form with no file configured, saving under core/custom', function () {
+    acfViews($this->app);
+    Ui::$evoUi = false;
+    config(['cms.settings.aCloudflare.token' => ['file' => '']]);
+    $core = $this->dir . '/www/core/';
+    mkdir($core . 'custom', 0777, true);
+
+    expect(Config::tokenFile())->toBe(Paths::core() . 'custom/acloudflare/.token')
+        ->and(Config::turnstileKeysFile())->toBe(Paths::core() . 'custom/acloudflare/.turnstile.json');
+
+    $file = $core . 'custom/acloudflare/.token';
+    $tokens = new TokenStore($this->dir . '/none.env', $file, $this->dir . '/www', $core, static fn () => null);
+    $this->app->instance(TokenStore::class, $tokens);
+
+    $html = (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+    $response = (new ApiController())->saveToken(acfPost('token', ['token' => ACF_TOKEN]));
+
+    expect($html)->toContain('data-acf-form="token"')->toContain('data-acf-form="turnstile/keys"')
+        ->and($response->getStatusCode())->toBe(200)
+        ->and(trim((string) file_get_contents($file)))->toBe(ACF_TOKEN);
+});
+
+it('follows the manager theme, with every colour of the page in a variable', function () {
+    acfViews($this->app);
+    Ui::$evoUi = false;
+    $render = static fn () => (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    foreach (['dark' => 'light', 'light' => 'light', 'darkness' => 'dark'] as $style => $mode) {
+        $this->app->instance('ManagerTheme', new class($style) {
+            public function __construct(private string $style)
+            {
+            }
+
+            public function getThemeStyle(): string
+            {
+                return $this->style;
+            }
+        });
+
+        expect(Ui::theme()['mode'])->toBe($mode)
+            ->and($render())->toMatch('/<body class="acf[^>]* data-theme-mode="' . $mode . '"/');
+    }
+
+    // A fixed text or background colour is unreadable on one of the themes; only the accent buttons keep theirs.
+    $css = (string) preg_replace('/body\.acf(\[[^\]]*\])? \{\s*color-scheme.*?\n        \}/s', '', (string) preg_replace('#.*<style>|</style>.*#s', '', $render()));
+    preg_match_all('/^.*(?<!-)\b(?:color|background): #.*$/m', $css, $fixed);
+
+    expect(array_values(array_filter($fixed[0], static fn ($line) => !preg_match('/acf-(primary|danger)/', $line))))->toBe([]);
 });
 
 it('checks the token on demand', function () {

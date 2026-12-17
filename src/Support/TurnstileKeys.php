@@ -11,7 +11,7 @@ use RuntimeException;
  *   1. `turnstile.test_keys` in config: Cloudflare's dummy keys (CI, demos);
  *   2. `CLOUDFLARE_TURNSTILE_SITE_KEY` + `CLOUDFLARE_TURNSTILE_SECRET_KEY` in the environment, or
  *      read straight from core/custom/.env (the CMS caches its environment);
- *   3. the JSON file named by `turnstile.keys_file`, outside the web root, mode 600.
+ *   3. the JSON file named by `turnstile.keys_file` (default core/custom/acloudflare/.turnstile.json), mode 600.
  *
  * A half-configured pair counts as none: the widget without a secret (or the reverse) would
  * lock every form.

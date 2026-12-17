@@ -27,8 +27,8 @@ CLOUDFLARE_TURNSTILE_SITE_KEY=0x4AAAA...
 CLOUDFLARE_TURNSTILE_SECRET_KEY=0x4AAAA...
 ```
 
-or set `turnstile.keys_file` to a path outside the web root and save them from the module's Security tab. They are
-never stored in the database. `turnstile.test_keys` (`pass`, `fail`, `challenge`) uses Cloudflare's dummy keys for
+or save them from the module's Security tab. They go to `core/custom/acloudflare/.turnstile.json` (mode 600;
+`turnstile.keys_file` names another path), never to the database. `turnstile.test_keys` (`pass`, `fail`, `challenge`) uses Cloudflare's dummy keys for
 CI and demos.
 
 The manager login check is a login pipe added to `cms.auth.pipeline.login`. When Cloudflare cannot be reached,
