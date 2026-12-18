@@ -552,7 +552,7 @@ it('fetches the site through the edge without the token and reports cookies, mix
     $home = new \GuzzleHttp\Psr7\Response(200, ['cf-ray' => 'abc-AMS', 'cf-cache-status' => 'DYNAMIC', 'Set-Cookie' => ['evo_session=1; path=/']],
         '<img src="http://cdn.example.net/a.png"><link rel="stylesheet" href="http://example.com/s.css"><a href="http://ok.example">x</a>');
     $http = new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/']);
-    $check = new OriginCheck(acfDoctorServer(), acfMockHandler([$home, $http], $history), static fn (string $host) => false, false);
+    $check = new OriginCheck(acfDoctorServer(), acfMockHandler([$home, $http], $history), static fn (string $host) => false, false, static fn () => ['local' => [], 'dns' => []]);
 
     $this->app->instance(OriginCheck::class, $check);
     $result = (new ApiController())->checkOrigin(acfDoctorPost('doctor/origin'));
@@ -576,7 +576,7 @@ it('fetches the site through the edge without the token and reports cookies, mix
 it('gives no all-clear from a redirect or challenge answer', function () {
     config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com/']);
     $home = new \GuzzleHttp\Psr7\Response(301, ['cf-ray' => 'abc', 'Location' => 'https://www.example.com/']);
-    $check = new OriginCheck(acfDoctorServer(), acfMockHandler([$home, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])]), static fn () => true, false);
+    $check = new OriginCheck(acfDoctorServer(), acfMockHandler([$home, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])]), static fn () => true, false, static fn () => ['local' => [], 'dns' => []]);
 
     $items = collect($check->network()['items'])->keyBy('key');
 
@@ -624,6 +624,26 @@ it('asks Cloudflare directly when this server resolves the site name to the orig
         ->and($sent[2]['curl'][CURLOPT_RESOLVE][1])->toBe('example.com:80:104.21.35.154');
 });
 
+it('says the checks describe the origin when it cannot pin the Cloudflare address (no cURL)', function () {
+    config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com/']);
+    $originCert = new \GuzzleHttp\Exception\RequestException('cURL error 60: SSL certificate problem', new \GuzzleHttp\Psr7\Request('GET', 'https://example.com/'));
+    OriginCheck::$pinnable = false;
+
+    try {
+        $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+            static fn () => ['local' => ['10.0.0.5'], 'dns' => ['104.21.35.154']]);
+        $items = collect($check->network()['items'])->keyBy('key');
+    } finally {
+        OriginCheck::$pinnable = null;
+    }
+
+    expect($items['route']['status'])->toBe('info')
+        ->and($items['route']['text'])->toContain('curl extension')
+        ->and($items['fetch']['status'])->toBe('unknown')
+        ->and($sent)->toHaveCount(2)
+        ->and($sent[1])->not->toHaveKey('curl');
+});
+
 it('pins the site URL port as well, since cURL matches host and port', function () {
     config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com:8443/']);
     $originCert = new \GuzzleHttp\Exception\RequestException('cURL error 60: SSL certificate problem', new \GuzzleHttp\Psr7\Request('GET', 'https://example.com:8443/'));
@@ -659,6 +679,14 @@ it('names an unproxied record, and an origin certificate it cannot verify, witho
     expect($items['route']['status'])->toBe('bad')
         ->and($items['route']['text'])->toContain('203.0.113.5')->not->toContain('104.21.35.154')
         ->and($sent)->toHaveCount(2);
+
+    // The same mix behind an answer that did come through Cloudflare: other visitors may still get the origin.
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([new \GuzzleHttp\Psr7\Response(200, ['cf-ray' => 'abc'], '<html></html>'), new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+        static fn () => ['local' => ['104.21.35.154'], 'dns' => ['104.21.35.154', '203.0.113.5']]);
+    $items = collect($check->network()['items'])->keyBy('key');
+
+    expect($items['route']['status'])->toBe('bad')
+        ->and($items['proxied']['status'])->toBe('ok');
 
     // Through Cloudflare (or nowhere known): a failure stays a failure.
     $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,

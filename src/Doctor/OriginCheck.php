@@ -54,6 +54,9 @@ class OriginCheck
     /** @var Closure(string): array{local: list<string>, dns: list<string>} */
     private Closure $addresses;
 
+    /** Test seam: whether fetches can be pinned to an address (cURL), null = detect. */
+    public static ?bool $pinnable = null;
+
     /** @var array{0: string, 1: string, 2: int}|null host, the Cloudflare address every later fetch connects to, the site URL's port */
     private ?array $pinned = null;
 
@@ -335,13 +338,11 @@ class OriginCheck
     private function fetchHome(string $url): array
     {
         [$response, $error, $connected] = $this->get($url);
-        $items = [];
-        $route = null;
+        // Asked even after an answer through Cloudflare: a record may mix Cloudflare and origin addresses.
+        $route = $this->route(ZoneMap::host($url), $connected);
+        $items = [$route['item'] ?? null];
 
         if ($response === null || !$response->hasHeader('cf-ray')) {
-            $route = $this->route(ZoneMap::host($url), $connected);
-            $items[] = $route['item'] ?? null;
-
             // This server sends the name to itself (e.g. a hosts entry nginx listens by) while DNS
             // points at Cloudflare: ask Cloudflare's address instead, as a visitor's browser does.
             if (isset($route['edge'])) {
@@ -429,13 +430,13 @@ class OriginCheck
     }
 
     /**
-     * Where a fetch that did not come back through Cloudflare went: null when the address is a
-     * Cloudflare one or unknown. This server's own lookup (hosts file included) is compared with
-     * what DNS answers: a local name for the origin is fine (`edge` = the Cloudflare address to
-     * ask instead), a record that is not proxied is not.
+     * How the site name leads to the origin, or null when it leads only to Cloudflare (or is
+     * unknown). DNS answers outside Cloudflare are a problem wherever this fetch went. Otherwise
+     * this server's own lookup (hosts file included) is compared with DNS: a local name for the
+     * origin is fine (`edge` = the Cloudflare address to ask instead, when fetches can be pinned).
      *
      * @param string|null $connected the address the fetch connected to, when the handler reports it
-     * @return array{item: ?array{key: string, status: string, text: string}, ip: string, edge?: string}|null
+     * @return array{item: array{key: string, status: string, text: string}, ip: string, edge?: string}|null
      */
     private function route(string $host, ?string $connected): ?array
     {
@@ -447,30 +448,37 @@ class OriginCheck
 
         $ip = $connected ?? (string) ($addresses['local'][0] ?? '');
         $ranges = EdgeRanges::load();
+        $dns = array_values(array_filter((array) ($addresses['dns'] ?? []), 'is_string'));
+        $edge = array_values(array_filter($dns, static fn (string $address): bool => EdgeEnvironment::inRanges($address, $ranges)));
+        $foreign = array_values(array_diff($dns, $edge));
+        $replace = ['host' => $host, 'ip' => $ip, 'dns' => implode(', ', $foreign === [] ? $dns : $foreign)];
+
+        if ($foreign !== []) {
+            return ['item' => self::item('route', 'bad', 'origin_net_route_unproxied', $replace), 'ip' => $ip];
+        }
 
         if ($ip === '' || EdgeEnvironment::inRanges($ip, $ranges)) {
             return null;
         }
 
-        $dns = array_values(array_filter((array) ($addresses['dns'] ?? []), 'is_string'));
-        $edge = array_values(array_filter($dns, static fn (string $address): bool => EdgeEnvironment::inRanges($address, $ranges)));
-        // Any other answer lets some visitors past Cloudflare, even next to Cloudflare addresses.
-        $foreign = array_values(array_diff($dns, $edge));
-        $replace = ['host' => $host, 'ip' => $ip, 'dns' => implode(', ', $foreign === [] ? $dns : $foreign)];
-
-        if ($edge !== [] && $foreign === []) {
-            // IPv4 first: a pinned IPv6 address needs brackets and the server may have no IPv6 route.
-            usort($edge, static fn (string $a, string $b): int => (int) str_contains($a, ':') <=> (int) str_contains($b, ':'));
-
-            return ['item' => self::item('route', 'info', 'origin_net_route_local', $replace + ['edge' => $edge[0]]), 'ip' => $ip, 'edge' => $edge[0]];
+        if ($edge === []) {
+            return ['item' => self::item('route', 'warn', 'origin_net_route_direct', $replace), 'ip' => $ip];
         }
 
-        return [
-            'item' => $dns === []
-                ? self::item('route', 'warn', 'origin_net_route_direct', $replace)
-                : self::item('route', 'bad', 'origin_net_route_unproxied', $replace),
-            'ip' => $ip,
-        ];
+        if (!self::pinnable()) {
+            return ['item' => self::item('route', 'info', 'origin_net_route_local_unpinned', $replace), 'ip' => $ip];
+        }
+
+        // IPv4 first: a pinned IPv6 address needs brackets and the server may have no IPv6 route.
+        usort($edge, static fn (string $a, string $b): int => (int) str_contains($a, ':') <=> (int) str_contains($b, ':'));
+
+        return ['item' => self::item('route', 'info', 'origin_net_route_local', $replace + ['edge' => $edge[0]]), 'ip' => $ip, 'edge' => $edge[0]];
+    }
+
+    /** Guzzle picks its cURL handler when these exist; the stream handler cannot pin an address. */
+    private static function pinnable(): bool
+    {
+        return self::$pinnable ?? (defined('CURLOPT_RESOLVE') && function_exists('curl_exec') && function_exists('curl_multi_exec'));
     }
 
     /** @return array{key: string, status: string, text: string} */

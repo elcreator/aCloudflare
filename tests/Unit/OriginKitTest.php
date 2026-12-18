@@ -173,7 +173,7 @@ it('adds certificate, image and firewall findings to the network check and links
     $this->app->instance(CertificateCheck::SOURCE, static fn () => acfKitCert('CloudFlare, Inc.', ['example.com'], time() + 400 * 86400));
     $ok = new \GuzzleHttp\Psr7\Response(200, ['cf-ray' => 'x'], '<html></html>');
     $redirect = new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/']);
-    $check = new OriginCheck(['REMOTE_ADDR' => '203.0.113.9', 'HTTP_HOST' => 'example.com'], acfMockHandler([$ok, $redirect]), static fn () => true, false);
+    $check = new OriginCheck(['REMOTE_ADDR' => '203.0.113.9', 'HTTP_HOST' => 'example.com'], acfMockHandler([$ok, $redirect]), static fn () => true, false, static fn () => ['local' => [], 'dns' => []]);
 
     $items = collect($check->network()['items'])->keyBy('key');
 
