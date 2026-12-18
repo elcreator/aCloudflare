@@ -496,7 +496,7 @@ it('advises serving the CSRF token by script when a cacheable page prints one', 
 
 // ---------------------------------------------------------------- origin check
 
-it('suggests the real visitor IP for Cloudflare peers and throttling only once the IP is visible', function () {
+it('suggests the real visitor IP for Cloudflare peers and reports core throttling only when shared addresses break it', function () {
     $cfPeer = acfDoctorServer(['REMOTE_ADDR' => '173.245.48.10', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7']);
     $byKey = static fn (array $items) => collect($items)->keyBy('key');
 
@@ -504,6 +504,8 @@ it('suggests the real visitor IP for Cloudflare peers and throttling only once t
 
     config(['cms.auth.pipeline' => ['*' => ['\\EvolutionCMS\\Auth\\Pipes\\EnsureNotThrottled']]]);
     $shared = $byKey((new OriginCheck($cfPeer, null, null, false))->local());
+
+    $throttledNginx = $byKey((new OriginCheck(acfDoctorServer(['REMOTE_ADDR' => '198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7']), null, null, false))->local());
 
     config(['cms.auth.pipeline' => []]);
     $nginx = $byKey((new OriginCheck(acfDoctorServer(['REMOTE_ADDR' => '198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7']), null, null, false))->local());
@@ -516,11 +518,12 @@ it('suggests the real visitor IP for Cloudflare peers and throttling only once t
 
     expect($off['realip']['status'])->toBe('warn')
         ->and($notApplied['realip']['status'])->toBe('bad')
-        ->and($off['throttle']['status'])->toBe('info')
+        // Whether to throttle logins is the site's choice: nothing is said unless Cloudflare breaks it.
+        ->and($off->has('throttle'))->toBeFalse()
         ->and($shared['throttle']['status'])->toBe('bad')
+        ->and($throttledNginx->has('throttle'))->toBeFalse()
         ->and($nginx['realip']['status'])->toBe('ok')
-        ->and($nginx['throttle']['status'])->toBe('warn')
-        ->and($nginx['throttle']['text'])->toContain('EnsureNotThrottled')
+        ->and($nginx->has('throttle'))->toBeFalse()
         ->and($applied['realip']['status'])->toBe('ok')
         ->and($applied['worker']['status'])->toBe('warn');
 });
@@ -542,30 +545,6 @@ it('judges the site URL console workers use', function () {
         ->and($local['text'])->toContain('EVO_SITE_URL')
         ->and($http['status'])->toBe('warn')
         ->and($pinned['status'])->toBe('ok');
-});
-
-it('names the core additions that would retire a workaround, by detection', function () {
-    Capsule::table('system_eventnames')->insert([['name' => 'OnDocSort'], ['name' => 'OnCacheCleared']]);
-
-    $core = collect((new OriginCheck(acfDoctorServer(), null, null, false))->local())->filter(fn ($i) => str_starts_with($i['key'], 'core_'))->keyBy('key');
-
-    expect($core->keys()->all())->toBe(['core_1', 'core_2', 'core_4', 'core_5', 'core_6', 'core_7'])
-        ->and($core['core_6']['status'])->toBe('ok')
-        ->and($core['core_4']['status'])->toBe('ok')
-        ->and($core['core_1']['status'])->toBe('info')
-        ->and($core['core_7']['text'])->toBe('Evolution CMS 3.5.12 does not have a response-headers hook (OnWebPageHeaders) yet: edge caching is set by Cloudflare rules instead of headers sent by the site.')
-        ->and($core['core_6']['text'])->toBe('Evolution CMS 3.5.12 has a menu-order event (OnDocSort).')
-        ->and($core->pluck('text')->implode(' '))->not->toContain('origin_core_')->not->toContain('#');
-});
-
-it('names the core as the manager menu does: a release by number, a branch by its commit', function () {
-    $commit = '19a56e6' . str_repeat('0', 33);
-
-    expect(OriginCheck::coreLabel(['version' => '3.6.1', 'branch' => 'Evolution CMS']))->toBe('Evolution CMS 3.6.1')
-        ->and(OriginCheck::coreLabel(['version' => '3.6.1', 'branch' => 'Evolution CMS', 'ref' => '3.6.x', 'commit' => $commit]))->toBe('Evolution CMS 3.6.x @19a56e6')
-        // A short or missing commit falls back to the number, as the menu does.
-        ->and(OriginCheck::coreLabel(['version' => '3.6.1', 'ref' => '3.6.x', 'commit' => '19a56e6']))->toBe('Evolution CMS 3.6.1')
-        ->and(OriginCheck::coreLabel([]))->toBe('Evolution CMS ?');
 });
 
 it('fetches the site through the edge without the token and reports cookies, mixed content, https and www', function () {
@@ -605,6 +584,68 @@ it('gives no all-clear from a redirect or challenge answer', function () {
         ->and($items['home']['text'])->toContain('https://www.example.com/')
         ->and($items->has('cookie'))->toBeFalse()
         ->and($items->has('mixed'))->toBeFalse();
+});
+
+/** A handler that answers in turn and records each request's options (the pinned address travels there). */
+function acfRouteHandler(array $answers, ?array &$options): callable
+{
+    $options = [];
+
+    return static function (\Psr\Http\Message\RequestInterface $request, array $sent) use (&$answers, &$options) {
+        $options[] = $sent;
+        $answer = array_shift($answers);
+
+        return $answer instanceof \Throwable
+            ? \GuzzleHttp\Promise\Create::rejectionFor($answer)
+            : \GuzzleHttp\Promise\Create::promiseFor($answer);
+    };
+}
+
+it('asks Cloudflare directly when this server resolves the site name to the origin itself', function () {
+    config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com/']);
+    $originCert = new \GuzzleHttp\Exception\RequestException(
+        'cURL error 60: SSL certificate problem: unable to get local issuer certificate',
+        new \GuzzleHttp\Psr7\Request('GET', 'https://example.com/'),
+    );
+    $edge = new \GuzzleHttp\Psr7\Response(200, ['cf-ray' => 'abc-VIE', 'cf-cache-status' => 'HIT'], '<html></html>');
+    $redirect = new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/']);
+    $addresses = static fn () => ['local' => ['10.0.0.5'], 'dns' => ['2606:4700:3030::6815:239a', '104.21.35.154']];
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, $edge, $redirect], $sent), static fn () => true, false, $addresses);
+
+    $items = collect($check->network()['items'])->keyBy('key');
+
+    expect($items['route']['status'])->toBe('info')
+        ->and($items['route']['text'])->toContain('10.0.0.5')->toContain('104.21.35.154')
+        ->and($items['proxied']['status'])->toBe('ok')
+        ->and($items->has('fetch'))->toBeFalse()
+        ->and($sent[0])->not->toHaveKey('curl')
+        ->and($sent[1]['curl'][CURLOPT_RESOLVE])->toBe(['example.com:443:104.21.35.154', 'example.com:80:104.21.35.154'])
+        // The plain-http check goes through Cloudflare too.
+        ->and($sent[2]['curl'][CURLOPT_RESOLVE][1])->toBe('example.com:80:104.21.35.154');
+});
+
+it('names an unproxied record, and an origin certificate it cannot verify, without a raw failure', function () {
+    config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com/']);
+    $originCert = new \GuzzleHttp\Exception\RequestException('cURL error 60: SSL certificate problem', new \GuzzleHttp\Psr7\Request('GET', 'https://example.com/'));
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+        static fn () => ['local' => ['203.0.113.5'], 'dns' => ['203.0.113.5']]);
+
+    $items = collect($check->network()['items'])->keyBy('key');
+
+    expect($items['route']['status'])->toBe('bad')
+        ->and($items['route']['text'])->toContain('orange cloud')
+        ->and($items['fetch']['status'])->toBe('unknown')
+        ->and($items['fetch']['text'])->toContain('Origin CA')
+        ->and($sent)->toHaveCount(2)
+        ->and($sent[1])->not->toHaveKey('curl');
+
+    // Through Cloudflare (or nowhere known): a failure stays a failure.
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+        static fn () => ['local' => ['104.21.35.154'], 'dns' => ['104.21.35.154']]);
+    $items = collect($check->network()['items'])->keyBy('key');
+
+    expect($items['fetch']['status'])->toBe('bad')
+        ->and($items->has('route'))->toBeFalse();
 });
 
 it('does not fetch a local site URL', function () {
@@ -669,8 +710,6 @@ it('has an English text for every doctor and origin key, literal or built', func
         ...array_map(static fn ($s) => 'doctor_status_' . $s, ['ok', 'warn', 'bad', 'info', 'unknown', 'unavailable']),
         ...array_map(static fn ($r) => 'doctor_reason_' . $r, ['uncached', 'csrf', 'redirect']),
         ...array_map(static fn ($r) => 'doctor_invalid_' . $r, ['key', 'zone', 'unchecked']),
-        ...array_map(static fn ($n) => 'origin_core_feature_' . $n, [1, ...array_keys(OriginCheck::CORE_EVENTS)]),
-        ...array_map(static fn ($n) => 'origin_core_without_' . $n, [1, ...array_keys(OriginCheck::CORE_EVENTS)]),
     ];
     // 'origin_pull' is a Cloudflare SSL value, not a text.
     $keys = array_diff(array_unique([...$literal[1], ...$built]), ['origin_pull']);

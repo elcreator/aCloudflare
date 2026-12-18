@@ -293,10 +293,15 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   count + sample. Result stored by the page in acf_state `doctor_templates` (`Dashboard::TEMPLATE_SCAN`).
 - **Origin check** (`Doctor\OriginCheck`): `local()` = CLI site URL (`purge.site_url`, else acf_state `cli_site_url`
   recorded by `cloudflare:doctor` in console), worker mode, real IP on/visible, `EnsureNotThrottled` in
-  `cms.auth.pipeline` (recommended only once the IP is visible; never written), core additions by detection
-  (`system_eventnames` rows, a TrustedProxies class/constant; no version promises). `network()` uses a plain Guzzle
+  `cms.auth.pipeline` (reported only when it is on and shared Cloudflare addresses break it; never suggested or
+  written: whether to throttle is the site's choice). Items are actions for the site's
+  admin: no notes about core versions or package history. `network()` uses a plain Guzzle
   client (handler binding `aCloudflare.origin.handler`), never `Api\Client` (the token must not reach the site); DNS
-  through a `$resolves` seam; stored in acf_state `network_check`. The page data (`Dashboard::doctor`) makes no API
+  through a `$resolves` seam; stored in acf_state `network_check`. A home fetch without `cf-ray` (or failed) gets
+  `route()`: the address it connected to (`primary_ip`, else this server's lookup incl. hosts file; seam `$addresses`
+  `fn(host): {local, dns}`) vs DNS. DNS on Cloudflare = a deliberate local name for the origin (e.g. the name nginx
+  listens on): info, and every later fetch is pinned to the Cloudflare address via `CURLOPT_RESOLVE`; DNS not on
+  Cloudflare = unproxied record (bad); a cURL 60 then reads as an Origin CA certificate, not a raw failure. The page data (`Dashboard::doctor`) makes no API
   or network call; POST `/doctor/run` (`zone?`), `/doctor/fix` (`zone`, `key`), `/doctor/origin`, `/doctor/scan`.
 - **Analytics** (`Analytics\GraphQl`): one totals query per zone (`httpRequests1hGroups` for 24h + `httpRequests1dGroups`
   for 30 days; 7d/30d summed locally) and one path query (`httpRequestsAdaptiveGroups`, 24h, top `analytics.path_rows`

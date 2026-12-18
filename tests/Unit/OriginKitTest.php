@@ -189,6 +189,28 @@ it('adds certificate, image and firewall findings to the network check and links
         ->and($doctor['snippets']['firewall'])->toContain('table inet acloudflare');
 });
 
+it('reports the cfImage quota as a problem only while images are transformed', function () {
+    $this->app->instance(ZoneMap::class, acfEdgeZones([ACF_EZ1]));
+    $over = ['images' => 1295, 'widths' => 6, 'estimate' => 7770, 'quota' => 5000, 'percent' => 155, 'status' => 'bad', 'capped' => false];
+    $quota = static fn () => collect(OriginCheck::images($over))->keyBy('key')['images_quota'];
+
+    State::put(ZoneDoctor::STATE, ['zones' => [ACF_EZ1 => [ZoneDoctor::IMAGES_SETTING => 'off']]]);
+    expect($quota()['status'])->toBe('info')
+        ->and($quota()['text'])->toContain('should you use cfImage');
+
+    config(['cms.settings.aCloudflare.images.transformations' => 'off']);
+    expect($quota()['status'])->toBe('info');
+
+    config(['cms.settings.aCloudflare.images.transformations' => 'auto']);
+    State::put(ZoneDoctor::STATE, ['zones' => [ACF_EZ1 => [ZoneDoctor::IMAGES_SETTING => 'on']]]);
+    expect($quota()['status'])->toBe('bad')
+        ->and($quota()['text'])->toContain('155%');
+
+    config(['cms.settings.aCloudflare.images.transformations' => 'on']);
+    State::put(ZoneDoctor::STATE, ['zones' => []]);
+    expect($quota()['status'])->toBe('bad');
+});
+
 it('points a real-IP finding at the nginx snippet', function () {
     $peer = EdgeRanges::load()[0];
     $ip = explode('/', $peer)[0];

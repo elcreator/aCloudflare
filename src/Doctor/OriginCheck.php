@@ -8,6 +8,7 @@ use Elcreator\aCloudflare\Origin\CertificateCheck;
 use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Security\Turnstile;
 use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\EdgeEnvironment;
 use Elcreator\aCloudflare\Support\EdgeRanges;
 use Elcreator\aCloudflare\Support\EdgeSettings;
 use Elcreator\aCloudflare\Support\Lang;
@@ -16,15 +17,15 @@ use Elcreator\aCloudflare\Support\WhatSiteSees;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use GuzzleHttp\Client as Guzzle;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\TransferStats;
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\DB;
 
 /**
  * How the origin and the CMS look from Cloudflare's side.
  *
  * `local()` reads only this process (no network): the site URL CLI workers build purges with,
- * FrankenPHP worker mode, whether the real visitor IP is on and visible, login throttling, and
- * which core additions would retire a workaround. `network()` fetches the site through the edge
+ * FrankenPHP worker mode, whether the real visitor IP is on and visible, and login throttling that
+ * shared Cloudflare addresses would break. `network()` fetches the site through the edge
  * with a plain Guzzle client (never `Api\Client`: the Cloudflare token must not go to the site),
  * looks up the www name, and stores the outcome in acf_state `network_check`.
  *
@@ -43,17 +44,6 @@ class OriginCheck
 
     public const THROTTLE = 'EvolutionCMS\Auth\Pipes\EnsureNotThrottled';
 
-    /** The trusted-proxies support proposed as core addition #1 (name not final: UNVERIFIED). */
-    public const CORE_PROXIES = 'EvolutionCMS\Support\TrustedProxies';
-
-    /** Core addition number => event that shows it landed (registered in system_eventnames). */
-    public const CORE_EVENTS = [
-        2 => 'OnManagerLoginFailed',
-        4 => 'OnCacheCleared',
-        5 => 'OnDocUrlChanged',
-        6 => 'OnDocSort',
-        7 => 'OnWebPageHeaders',
-    ];
 
     /** @var Closure(string): bool */
     private Closure $resolves;
@@ -61,19 +51,38 @@ class OriginCheck
     /** @var callable|null a Guzzle handler for the site fetches */
     private $handler;
 
+    /** @var Closure(string): array{local: list<string>, dns: list<string>} */
+    private Closure $addresses;
+
+    /** @var array{0: string, 1: string}|null host and the Cloudflare address every later fetch connects to */
+    private ?array $pinned = null;
+
     /**
      * @param array<string, mixed>|null $server `$_SERVER` of the request (tests pass their own)
      * @param (Closure(string): bool)|null $resolves whether a host name has an address
+     * @param (Closure(string): array{local: list<string>, dns: list<string>})|null $addresses a host's
+     *     addresses as this server resolves it (`local`, hosts file included) and as DNS answers (`dns`)
      */
     public function __construct(
         private ?array $server = null,
         ?callable $handler = null,
         ?Closure $resolves = null,
         private ?bool $console = null,
+        ?Closure $addresses = null,
     ) {
         $this->handler = $handler;
         $this->resolves = $resolves ?? static fn (string $host): bool => @gethostbynamel($host) !== false
             || (function_exists('dns_get_record') && !empty(@dns_get_record($host, DNS_CNAME | DNS_AAAA)));
+        $this->addresses = $addresses ?? static function (string $host): array {
+            $dns = [];
+
+            // dns_get_record asks the DNS servers directly, so a hosts file entry does not show here.
+            foreach ((function_exists('dns_get_record') ? @dns_get_record($host, DNS_A | DNS_AAAA) : []) ?: [] as $record) {
+                $dns[] = (string) ($record['ip'] ?? $record['ipv6'] ?? '');
+            }
+
+            return ['local' => array_values(@gethostbynamel($host) ?: []), 'dns' => array_values(array_filter($dns))];
+        };
     }
 
     /** The container's instance when one is bound (tests), else a default one. */
@@ -118,13 +127,15 @@ class OriginCheck
         }
 
         $items[] = $this->realIp($site);
-        $items[] = $this->throttle($site);
+        if (($throttle = $this->throttle($site)) !== null) {
+            $items[] = $throttle;
+        }
 
         if (($captcha = self::captcha()) !== null) {
             $items[] = $captcha;
         }
 
-        return [...$items, ...$this->core()];
+        return $items;
     }
 
     /**
@@ -168,12 +179,14 @@ class OriginCheck
      * estimated monthly transformations against the Free quota. Scans the image folders: run on
      * request (network check, CLI), never while a page renders.
      *
+     * @param array<string, mixed>|null $quota a `Quota::estimate()` answer (tests), else scanned now
      * @return list<array{key: string, status: string, text: string}>
      */
-    public static function images(): array
+    public static function images(?array $quota = null): array
     {
         $mode = Config::imagesTransformations();
         $items = [];
+        $active = $mode === 'on';
 
         if ($mode !== 'auto') {
             $items[] = self::item('images', 'info', $mode === 'on' ? 'images_mode_on' : 'images_mode_off');
@@ -182,6 +195,7 @@ class OriginCheck
 
             foreach (ZoneMap::make()->zoneIds() as $zone) {
                 $value = $state[$zone][ZoneDoctor::IMAGES_SETTING] ?? null;
+                $active = $active || in_array($value, ['on', 'open'], true);
                 $items[] = match (true) {
                     in_array($value, ['on', 'open'], true) => self::item('images:' . $zone, 'ok', 'images_zone_on', ['zone' => $zone]),
                     !isset($state[$zone]) => self::item('images:' . $zone, 'unknown', 'images_zone_unknown', ['zone' => $zone]),
@@ -192,8 +206,10 @@ class OriginCheck
             }
         }
 
-        $quota = Quota::estimate();
-        $items[] = self::item('images_quota', $quota['images'] === 0 ? 'info' : $quota['status'], 'images_quota', [
+        // The quota only binds once images actually go through Cloudflare: a site that never uses
+        // cfImage, or whose zones have Transformations off, gets a note, not a problem.
+        $quota ??= Quota::estimate();
+        $items[] = self::item('images_quota', $quota['images'] === 0 || !$active ? 'info' : $quota['status'], $active ? 'images_quota' : 'images_quota_idle', [
             'images' => $quota['images'] . ($quota['capped'] ? '+' : ''),
             'widths' => $quota['widths'],
             'estimate' => $quota['estimate'],
@@ -259,28 +275,21 @@ class OriginCheck
     }
 
     /**
-     * Throttling per IP is right only once the IP is the visitor's: before that every visitor
-     * shares a handful of Cloudflare addresses and locks the others out.
+     * Core login throttling counts per IP. Whether to use it is not Cloudflare's business, but
+     * behind Cloudflare without the real visitor IP it breaks: every visitor shares a handful of
+     * Cloudflare addresses and locks the others out. Only that conflict is reported.
      *
      * @param array<string, mixed>|null $site
      */
-    private function throttle(?array $site): array
+    private function throttle(?array $site): ?array
     {
-        $on = self::throttleOn();
-
-        if ($site === null) {
-            return self::item('throttle', 'info', $on ? 'origin_throttle_on' : 'origin_throttle_wait');
+        if ($site === null || !self::throttleOn()) {
+            return null;
         }
 
         $visible = ($site['enabled'] && $site['applied']) || $site['upstream'];
 
-        return match (true) {
-            $on && $visible => self::item('throttle', 'ok', 'origin_throttle_on'),
-            $on && $site['peer_is_cloudflare'] => self::item('throttle', 'bad', 'origin_throttle_shared'),
-            $on => self::item('throttle', 'ok', 'origin_throttle_on'),
-            $visible => self::item('throttle', 'warn', 'origin_throttle_suggest'),
-            default => self::item('throttle', 'info', 'origin_throttle_wait'),
-        };
+        return !$visible && $site['peer_is_cloudflare'] ? self::item('throttle', 'bad', 'origin_throttle_shared') : null;
     }
 
     /**
@@ -322,83 +331,48 @@ class OriginCheck
         return $found;
     }
 
-    /**
-     * Each workaround with the core addition that would retire it, by feature detection: no
-     * version numbers are promised for additions that have not landed.
-     *
-     * @return list<array{key: string, status: string, text: string}>
-     */
-    private function core(): array
-    {
-        $version = self::coreVersion();
-        $events = [];
-
-        try {
-            $events = DB::table('system_eventnames')->whereIn('name', array_values(self::CORE_EVENTS))->pluck('name')->all();
-        } catch (\Throwable) {
-            // No table: every event counts as missing.
-        }
-
-        $present = [1 => class_exists(self::CORE_PROXIES) || defined('EVO_TRUSTED_PROXIES')];
-
-        foreach (self::CORE_EVENTS as $number => $event) {
-            $present[$number] = in_array($event, $events, true);
-        }
-
-        ksort($present);
-        $items = [];
-
-        foreach ($present as $number => $has) {
-            $replace = ['core' => $version, 'feature' => Lang::get(sprintf('origin_core_feature_%d', $number))];
-            $items[] = $has
-                ? self::item('core_' . $number, 'ok', 'origin_core_has', $replace)
-                : self::item('core_' . $number, 'info', 'origin_core_missing', $replace + ['without' => Lang::get(sprintf('origin_core_without_%d', $number))]);
-        }
-
-        return $items;
-    }
-
-    private static function coreVersion(): string
-    {
-        try {
-            return self::coreLabel(function_exists('evo') ? (array) evo()->getVersionData() : []);
-        } catch (\Throwable) {
-            return self::coreLabel([]);
-        }
-    }
-
-    /**
-     * The installed core named as the manager's top menu names it: a release shows its number; a
-     * site on a branch (make:site records `ref` and `commit`) shows the branch and short commit,
-     * because the number in its version file belongs to the next release.
-     *
-     * @param array<string, mixed> $data evo()->getVersionData() without an argument
-     */
-    public static function coreLabel(array $data): string
-    {
-        $branch = is_string($data['branch'] ?? null) && $data['branch'] !== '' ? $data['branch'] : 'Evolution CMS';
-        $ref = is_string($data['ref'] ?? null) ? $data['ref'] : '';
-        $commit = is_string($data['commit'] ?? null) ? $data['commit'] : '';
-        $version = is_string($data['version'] ?? null) && $data['version'] !== '' ? $data['version'] : '?';
-
-        return $branch . ' ' . ($ref !== '' && preg_match('/^[0-9a-f]{40}$/D', $commit) ? $ref . ' @' . substr($commit, 0, 7) : $version);
-    }
-
     /** @return list<array{key: string, status: string, text: string}> */
     private function fetchHome(string $url): array
     {
-        try {
-            $response = $this->http()->request('GET', $url);
-        } catch (\Throwable $e) {
-            return [self::item('fetch', 'bad', 'origin_net_failed', ['url' => $url, 'error' => mb_substr($e->getMessage(), 0, 200)])];
+        [$response, $error, $connected] = $this->get($url);
+        $items = [];
+        $route = null;
+
+        if ($response === null || !$response->hasHeader('cf-ray')) {
+            $route = $this->route(ZoneMap::host($url), $connected);
+            $items[] = $route['item'] ?? null;
+
+            // This server sends the name to itself (e.g. a hosts entry nginx listens by) while DNS
+            // points at Cloudflare: ask Cloudflare's address instead, as a visitor's browser does.
+            if (isset($route['edge'])) {
+                $this->pinned = [ZoneMap::host($url), $route['edge']];
+                [$response, $error] = $this->get($url);
+            }
         }
 
-        $items = [];
+        $items = array_values(array_filter($items));
+
+        if ($response === null) {
+            $direct = $route !== null && !isset($route['edge']);
+            // Straight to the origin, whose certificate is often a Cloudflare Origin CA one: trusted
+            // by Cloudflare only. The route item carries the verdict then.
+            $certificate = $direct && preg_match('/cURL error 60\b|SSL certificate problem/i', $error) === 1;
+            $items[] = self::item('fetch', $direct ? 'unknown' : 'bad', $certificate ? 'origin_net_failed_origin_cert' : 'origin_net_failed', [
+                'url' => $url,
+                'ip' => $route['ip'] ?? '',
+                'error' => $error,
+            ]);
+
+            return $items;
+        }
+
         $status = $response->getStatusCode();
 
-        $items[] = $response->hasHeader('cf-ray')
-            ? self::item('proxied', 'ok', 'origin_net_proxied', ['status' => $status, 'cache' => $response->getHeaderLine('cf-cache-status') ?: '-'])
-            : self::item('proxied', 'warn', 'origin_net_not_proxied', ['status' => $status]);
+        if ($response->hasHeader('cf-ray')) {
+            $items[] = self::item('proxied', 'ok', 'origin_net_proxied', ['status' => $status, 'cache' => $response->getHeaderLine('cf-cache-status') ?: '-']);
+        } elseif ($route === null || isset($route['edge'])) {
+            $items[] = self::item('proxied', 'warn', 'origin_net_not_proxied', ['status' => $status]);
+        }
 
         $cookies = [];
 
@@ -430,6 +404,70 @@ class OriginCheck
         }
 
         return $items;
+    }
+
+    /**
+     * One GET: the response or null, the error text, and the address it connected to (when the
+     * handler reports it).
+     *
+     * @return array{0: ?\Psr\Http\Message\ResponseInterface, 1: string, 2: ?string}
+     */
+    private function get(string $url): array
+    {
+        $connected = null;
+        $stats = static function (TransferStats $stats) use (&$connected): void {
+            $ip = $stats->getHandlerStats()['primary_ip'] ?? '';
+            $connected = is_string($ip) && $ip !== '' ? $ip : $connected;
+        };
+
+        try {
+            return [$this->http()->request('GET', $url, ['on_stats' => $stats]), '', $connected];
+        } catch (\Throwable $e) {
+            return [null, mb_substr($e->getMessage(), 0, 200), $connected];
+        }
+    }
+
+    /**
+     * Where a fetch that did not come back through Cloudflare went: null when the address is a
+     * Cloudflare one or unknown. This server's own lookup (hosts file included) is compared with
+     * what DNS answers: a local name for the origin is fine (`edge` = the Cloudflare address to
+     * ask instead), a record that is not proxied is not.
+     *
+     * @param string|null $connected the address the fetch connected to, when the handler reports it
+     * @return array{item: ?array{key: string, status: string, text: string}, ip: string, edge?: string}|null
+     */
+    private function route(string $host, ?string $connected): ?array
+    {
+        try {
+            $addresses = ($this->addresses)($host);
+        } catch (\Throwable) {
+            $addresses = ['local' => [], 'dns' => []];
+        }
+
+        $ip = $connected ?? (string) ($addresses['local'][0] ?? '');
+        $ranges = EdgeRanges::load();
+
+        if ($ip === '' || EdgeEnvironment::inRanges($ip, $ranges)) {
+            return null;
+        }
+
+        $dns = array_values(array_filter((array) ($addresses['dns'] ?? []), 'is_string'));
+        $edge = array_values(array_filter($dns, static fn (string $address): bool => EdgeEnvironment::inRanges($address, $ranges)));
+        $replace = ['host' => $host, 'ip' => $ip, 'dns' => implode(', ', $dns)];
+
+        if ($edge !== []) {
+            // IPv4 first: a pinned IPv6 address needs brackets and the server may have no IPv6 route.
+            usort($edge, static fn (string $a, string $b): int => (int) str_contains($a, ':') <=> (int) str_contains($b, ':'));
+
+            return ['item' => self::item('route', 'info', 'origin_net_route_local', $replace + ['edge' => $edge[0]]), 'ip' => $ip, 'edge' => $edge[0]];
+        }
+
+        return [
+            'item' => $dns === []
+                ? self::item('route', 'warn', 'origin_net_route_direct', $replace)
+                : self::item('route', 'bad', 'origin_net_route_unproxied', $replace),
+            'ip' => $ip,
+        ];
     }
 
     /** @return array{key: string, status: string, text: string} */
@@ -488,6 +526,12 @@ class OriginCheck
             'timeout' => 10,
             'headers' => ['User-Agent' => 'aCloudflare doctor (Evolution CMS)', 'Accept' => 'text/html'],
         ];
+
+        if ($this->pinned !== null && defined('CURLOPT_RESOLVE')) {
+            [$host, $ip] = $this->pinned;
+            $ip = str_contains($ip, ':') ? '[' . $ip . ']' : $ip;
+            $options['curl'] = [CURLOPT_RESOLVE => [$host . ':443:' . $ip, $host . ':80:' . $ip]];
+        }
 
         if (is_callable($handler)) {
             $options['handler'] = HandlerStack::create($handler);
