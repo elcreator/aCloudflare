@@ -155,9 +155,16 @@ class Toggles
 
         foreach (self::state() as $id => $snapshot) {
             $items = [];
+            // Snapshots read before refusals became read-only rows kept "10000 Authentication error" as the error.
+            $legacyRefusal = self::onlyRefusals($snapshot['error'] ?? null);
 
             foreach (self::TOGGLES as $key => $toggle) {
                 $item = is_array($snapshot['items'][$key] ?? null) ? $snapshot['items'][$key] : ['on' => null, 'read_only' => false];
+
+                if ($legacyRefusal && $item['on'] === null) {
+                    $item['read_only'] = true;
+                }
+
                 $items[] = $item + [
                     'key' => $key,
                     'title' => Lang::get(self::TEXTS[$key][0]),
@@ -169,13 +176,25 @@ class Toggles
             $zones[] = [
                 'zone' => (string) $id,
                 'checked_at' => $snapshot['checked_at'] ?? null,
-                'error' => $snapshot['error'] ?? null,
+                'error' => $legacyRefusal ? null : ($snapshot['error'] ?? null),
                 'security_level' => $snapshot['security_level'] ?? null,
                 'items' => $items,
             ];
         }
 
         return $zones;
+    }
+
+    /** Whether a stored error text names only permission refusals ("10000 Authentication error ..."). */
+    private static function onlyRefusals(mixed $error): bool
+    {
+        if (!is_string($error) || $error === '' || !preg_match_all('/(?:^|\s|;\s)(\d{3,5}) /', $error, $m)) {
+            return false;
+        }
+
+        $refusals = array_diff(ApiException::AUTH_CODES, ApiException::BAD_TOKEN_CODES);
+
+        return array_diff(array_map('intval', $m[1]), $refusals) === [];
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -217,9 +236,13 @@ class Toggles
                 $answer = $this->client()->get('zones/' . $zone . '/settings/' . $setting, [], false)->result;
                 $value = is_array($answer) ? ($answer['value'] ?? null) : null;
             } catch (ApiException $e) {
-                $errors[$e->getMessage()] = true;
                 $value = null;
-                $refused = $e->isAuthError();
+                $refused = $e->isPermissionRefusal();
+
+                // A missing permission is the row's read-only state with its link, not an error text.
+                if (!$refused) {
+                    $errors[$e->getMessage()] = true;
+                }
             }
 
             if ($setting === 'security_level') {
@@ -234,8 +257,11 @@ class Toggles
         try {
             $snapshot['bots'] = $this->bots($zone);
         } catch (ApiException $e) {
-            $errors[$e->getMessage()] = true;
-            $botsRefused = $e->isAuthError();
+            $botsRefused = $e->isPermissionRefusal();
+
+            if (!$botsRefused) {
+                $errors[$e->getMessage()] = true;
+            }
         }
 
         foreach (['bot_fight_mode', 'ai_bots'] as $key) {

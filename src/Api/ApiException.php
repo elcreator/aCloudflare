@@ -56,6 +56,15 @@ final class ApiException extends RuntimeException
         return false;
     }
 
+    /** Codes of a token that is not valid at all (rather than one lacking a permission). */
+    public const BAD_TOKEN_CODES = [1000, 6003, 6111];
+
+    /** A valid token without the permission this call needs (not a bad token: 401, 1000, 6003, 6111). */
+    public function isPermissionRefusal(): bool
+    {
+        return $this->isAuthError() && $this->httpStatus !== 401 && !in_array($this->getCode(), self::BAD_TOKEN_CODES, true);
+    }
+
     public function isRateLimited(): bool
     {
         if ($this->httpStatus === 429) {

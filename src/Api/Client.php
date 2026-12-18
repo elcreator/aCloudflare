@@ -258,8 +258,7 @@ final class Client
     {
         // GraphQL refuses datasets a plan lacks the same way: GraphQl decides what is a missing permission.
         // A bad token (401, 1000 invalid, 6003/6111 malformed) lacks no permission: the token check says so.
-        if ($e->isAuthError() && $e->path !== 'graphql' && $e->httpStatus !== 401
-            && !in_array($e->getCode(), [1000, 6003, 6111], true) && count(self::$refused) < 20) {
+        if ($e->isPermissionRefusal() && $e->path !== 'graphql' && count(self::$refused) < 20) {
             self::$refused[] = $e->path;
         }
 

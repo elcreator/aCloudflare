@@ -367,7 +367,9 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   Event `aCloudflare.UnderAttack` `{zone, on, level, until, by}`. Hours: `security.panic_hours` / `panic_max_hours`.
 - **Toggles** (`Security\Toggles`): Bot Fight Mode / AI bots on `zones/<id>/bot_management` (PUT carrying every Free
   field read before), Hotlink / Email obfuscation as zone settings (PATCH). `read()` GETs only (also the security level)
-  into acf_state `security_toggles`; auth refusal on a set = item `read_only`. Endpoints/fields UNVERIFIED.
+  into acf_state `security_toggles`; a permission refusal (`ApiException::isPermissionRefusal()`: auth, not a bad
+  token) of a read or a set = item `read_only` with the permission link, never the zone's error text; `report()` reads
+  an older snapshot whose error names only such codes the same way. Endpoints/fields UNVERIFIED.
 - **Security tab** (`Dashboard::security`, no API call): suggestions (`Suggestions::list`), active `acf_ip_actions`
   grouped by IP, WAF preview + state, panic, switch snapshot. Routes: POST `/security/waf` (settings),
   `/security/waf/apply` (`zone?`), `/security/waf/remove` (`confirm`), `/security/panic` (`level`, `hours`, `zone?`),

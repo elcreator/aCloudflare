@@ -468,7 +468,33 @@ it('reads a switch the token may not see as read-only, so the page asks for the 
 
     expect($items['bot_fight_mode'])->toBe(['on' => null, 'read_only' => true])
         ->and($items['ai_bots'])->toBe(['on' => null, 'read_only' => true])
-        ->and($items['hotlink_protection']['read_only'])->toBeFalse();
+        ->and($items['hotlink_protection']['read_only'])->toBeFalse()
+        // The missing permission is the row's link, not a raw "10000 Authentication error".
+        ->and(Toggles::state()[ACF_EZ1]['error'])->toBeNull();
+});
+
+it('shows a refusal stored by an older read as read-only rows, and keeps other errors', function () {
+    State::put(Toggles::STATE, ['zones' => [
+        ACF_EZ1 => ['checked_at' => '2026-12-01T00:00:00+00:00', 'error' => '10000 Authentication error', 'security_level' => 'medium',
+            'items' => ['bot_fight_mode' => ['on' => null, 'read_only' => false], 'hotlink_protection' => ['on' => true, 'read_only' => false]]],
+        ACF_EZ2 => ['checked_at' => '2026-12-01T00:00:00+00:00', 'error' => '1000 Invalid API Token', 'items' => []],
+    ]]);
+
+    $report = collect(Toggles::report())->keyBy('zone');
+    $legacy = collect($report[ACF_EZ1]['items'])->keyBy('key');
+
+    expect($report[ACF_EZ1]['error'])->toBeNull()
+        ->and($legacy['bot_fight_mode']['read_only'])->toBeTrue()
+        ->and($legacy['hotlink_protection']['read_only'])->toBeFalse()
+        ->and($report[ACF_EZ2]['error'])->toBe('1000 Invalid API Token');
+});
+
+it('keeps the error of a read refused because the token itself is bad', function () {
+    $toggles = new Toggles(new Client('tok-sec', acfMockHandler(array_fill(0, 4, acfCfError(401, 1000, 'Invalid API Token')))), acfEdgeZones([ACF_EZ1]), acfEdgeTokens());
+
+    $toggles->read();
+
+    expect(Toggles::state()[ACF_EZ1]['error'])->toContain('1000 Invalid API Token');
 });
 
 // ---------------------------------------------------------------- IP actions from the Security tab
