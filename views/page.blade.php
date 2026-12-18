@@ -620,25 +620,43 @@
                 <p class="acf-notice acf-ok">{{ $t('doctor_templates_clean') }}</p>
             @else
                 <p>{{ $t('doctor_templates_total', ['count' => $doctor['templates']['total']]) }}</p>
-                <table>
-                    <thead><tr><th>{{ $t('doctor_template') }}</th><th>{{ $t('doctor_reasons') }}</th><th>{{ $t('doctor_documents') }}</th></tr></thead>
+                @php
+                    // One row per template and per snippet found in page content, each with a count and a sample.
+                    // A stored scan from before the grouping lists single documents (with an id): same shape here.
+                    $scanRows = [];
+                    foreach ($doctor['templates']['templates'] as $template) {
+                        $scanRows[] = ['template' => $template['id'], 'label' => $template['name'], 'count' => $template['documents'], 'sample' => $template['sample'], 'reasons' => $template['reasons']];
+                    }
+                    foreach ($doctor['templates']['documents'] as $doc) {
+                        $scanRows[] = isset($doc['id'])
+                            ? ['template' => null, 'label' => $t('doctor_document', ['id' => $doc['id']]), 'count' => 1, 'sample' => [$doc], 'reasons' => $doc['reasons'] ?? []]
+                            : ['template' => null, 'label' => $t('doctor_page_content'), 'count' => (int) ($doc['documents'] ?? 0), 'sample' => $doc['sample'] ?? [], 'reasons' => $doc['reasons'] ?? []];
+                    }
+                @endphp
+                <table data-acf-template-scan>
+                    <thead><tr><th>{{ $t('doctor_template') }}</th><th>{{ $t('doctor_snippet_name') }}</th><th>{{ $t('doctor_reasons') }}</th><th>{{ $t('doctor_found_in') }}</th><th>{{ $t('doctor_documents') }}</th></tr></thead>
                     <tbody>
-                    @foreach ($doctor['templates']['templates'] as $template)
-                        <tr>
-                            <td>#{{ $template['id'] }} {{ $template['name'] }}</td>
-                            <td>@foreach ($template['reasons'] as $reason)<div>{{ $t('doctor_reason_' . $reason['reason']) }} <code>{{ $reason['via'] }}</code></div>@endforeach</td>
-                            <td>
-                                {{ $template['documents'] }}
-                                @foreach ($template['sample'] as $doc)<div class="acf-muted">{{ $doc['id'] }} <code>{{ $doc['url'] ?? '' }}</code> {{ $doc['title'] }}</div>@endforeach
-                            </td>
-                        </tr>
-                    @endforeach
-                    @foreach ($doctor['templates']['documents'] as $doc)
-                        <tr>
-                            <td>{{ $t('doctor_document', ['id' => $doc['id']]) }} <code>{{ $doc['url'] ?? '' }}</code></td>
-                            <td>@foreach ($doc['reasons'] as $reason)<div>{{ $t('doctor_reason_' . $reason['reason']) }} <code>{{ $reason['via'] }}</code></div>@endforeach</td>
-                            <td>1</td>
-                        </tr>
+                    @foreach ($scanRows as $row)
+                        @php
+                            $groups = \Elcreator\aCloudflare\Doctor\TemplateScan::groups($row['reasons']);
+                        @endphp
+                        @foreach ($groups as $i => $group)
+                            <tr>
+                                @if ($i === 0)
+                                    <td rowspan="{{ count($groups) }}">@if ($row['template'] !== null)<a href="{{ $doctor['manager'] }}?a=16&amp;id={{ $row['template'] }}" target="_blank" rel="noopener">#{{ $row['template'] }}</a> @endif{{ $row['label'] }}</td>
+                                @endif
+                                <td>@if ($group['name'] !== '')<code>{{ $group['name'] }}</code>@else<span class="acf-muted">-</span>@endif</td>
+                                <td>@foreach ($group['reasons'] as $reason)<div>{{ $t('doctor_reason_' . $reason) }}</div>@endforeach</td>
+                                <td>@foreach ($group['where'] as $where)<div><code>{{ $where }}</code></div>@endforeach</td>
+                                @if ($i === 0)
+                                    <td rowspan="{{ count($groups) }}">
+                                        {{ $row['count'] }}
+                                        @foreach ($row['sample'] as $doc)<div class="acf-muted">@if (isset($doc['id']))<a href="{{ $doctor['manager'] }}?a=27&amp;id={{ (int) $doc['id'] }}" target="_blank" rel="noopener">{{ (int) $doc['id'] }}</a>@endif <code>{{ $doc['url'] ?? '' }}</code> {{ $doc['title'] ?? '' }}</div>@endforeach
+                                        @if ($row['count'] > count($row['sample']))<div class="acf-muted">{{ $t('doctor_more', ['count' => $row['count'] - count($row['sample'])]) }}</div>@endif
+                                    </td>
+                                @endif
+                            </tr>
+                        @endforeach
                     @endforeach
                     </tbody>
                 </table>

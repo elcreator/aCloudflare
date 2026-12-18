@@ -27,6 +27,7 @@ use Elcreator\aCloudflare\Security\Toggles;
 use Elcreator\aCloudflare\Security\Turnstile;
 use Elcreator\aCloudflare\Security\WafTemplates;
 use Elcreator\aCloudflare\Support\Config;
+use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Support\TurnstileKeys;
@@ -525,17 +526,24 @@ final class Dashboard
     {
         $scan = State::get(self::TEMPLATE_SCAN);
         $out = [];
+        $documents = [];
 
-        foreach (is_array($scan['documents'] ?? null) ? $scan['documents'] : [] as $document) {
+        // Grouped scans carry a sample per snippet; a scan stored before the grouping lists documents.
+        foreach (is_array($scan['documents'] ?? null) ? $scan['documents'] : [] as $entry) {
+            $documents = [...$documents, ...(is_array($entry) && is_array($entry['sample'] ?? null) ? $entry['sample'] : [$entry])];
+        }
+
+        foreach ($documents as $document) {
             $url = is_array($document) ? ($document['url'] ?? null) : null;
             $path = is_string($url) ? BypassRegistry::normalize('paths', (string) parse_url($url, PHP_URL_PATH)) : null;
 
-            if ($path !== null) {
-                $out[] = ['path' => $path, 'id' => (int) ($document['id'] ?? 0), 'title' => (string) ($document['title'] ?? ''), 'reason' => 'doctor'];
+            // A page calling two flagged snippets is in both samples.
+            if ($path !== null && !isset($out[$path])) {
+                $out[$path] = ['path' => $path, 'id' => (int) ($document['id'] ?? 0), 'title' => (string) ($document['title'] ?? ''), 'reason' => 'doctor'];
             }
         }
 
-        return $out;
+        return array_values($out);
     }
 
     /**
@@ -573,6 +581,8 @@ final class Dashboard
             'network' => $network,
             'templates' => is_array($scan) ? $scan : null,
             'snippets' => $snippets,
+            // Template and document editors, linked from the scan (manager actions 16 and 27).
+            'manager' => Paths::managerUri() . '/index.php',
         ];
     }
 

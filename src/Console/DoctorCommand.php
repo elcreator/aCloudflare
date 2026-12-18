@@ -113,19 +113,28 @@ class DoctorCommand extends Command
         return in_array($result['status'], ['fixed', 'unchanged'], true) ? self::SUCCESS : self::FAILURE;
     }
 
+    /** One line per snippet: its problems and every place it is called from. */
+    private function groups(array $reasons): void
+    {
+        foreach (TemplateScan::groups($reasons) as $group) {
+            $this->line('    ' . ($group['name'] !== '' ? $group['name'] . ': ' : '') . implode(', ', $group['reasons']) . ' in ' . implode(', ', $group['where']));
+        }
+    }
+
     private function scan(): void
     {
         $scan = (new TemplateScan())->scan();
         $this->line('Templates (' . $scan['total'] . ' documents not to cache at the edge)');
 
         foreach ($scan['templates'] as $template) {
-            $this->line('  #' . $template['id'] . ' ' . $template['name'] . ': ' . $template['documents'] . ' documents; '
-                . implode('; ', array_map(static fn ($r) => $r['reason'] . ' via ' . $r['via'], $template['reasons'])));
+            $this->line('  #' . $template['id'] . ' ' . $template['name'] . ': ' . $template['documents'] . ' documents');
+            $this->groups($template['reasons']);
         }
 
-        foreach ($scan['documents'] as $document) {
-            $this->line('  doc ' . $document['id'] . ' ' . ($document['url'] ?? '') . ': '
-                . implode('; ', array_map(static fn ($r) => $r['reason'] . ' via ' . $r['via'], $document['reasons'])));
+        foreach ($scan['documents'] as $group) {
+            $urls = array_filter(array_column($group['sample'], 'url'));
+            $this->line('  page content: ' . $group['documents'] . ' documents' . ($urls !== [] ? ' (' . implode(', ', $urls) . ($group['documents'] > count($urls) ? ', ...' : '') . ')' : ''));
+            $this->groups($group['reasons']);
         }
 
         if (TemplateScan::found($scan, 'csrf')) {

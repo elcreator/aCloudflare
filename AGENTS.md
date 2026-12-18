@@ -290,7 +290,9 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
 - **Template scan** (`Doctor\TemplateScan`): `[!x!]`, `csrf_token()`/`@csrf`/`csrf_field()`, calls of snippets with
   `sendRedirect(` in DB templates, their Blade view (`tpl-<id>` / alias via the view factory, seam), chunks (fixed
   point over chunk-in-chunk) and document content; only published, cacheable, text/html documents; per template a
-  count + sample. Result stored by the page in acf_state `doctor_templates` (`Dashboard::TEMPLATE_SCAN`).
+  count + sample. Document content is read in batches (`chunkById`) and grouped per snippet (`documents` = list of
+  `{reasons, documents, sample}`): 10k pages stay a few rows. `TemplateScan::groups()` folds reasons per snippet from
+  `via` (stored scans too) into the page's Snippet / Why / Found in columns; ids link to the editors (a=16, a=27). Result stored by the page in acf_state `doctor_templates` (`Dashboard::TEMPLATE_SCAN`).
 - **Origin check** (`Doctor\OriginCheck`): `local()` = CLI site URL (`purge.site_url`, else acf_state `cli_site_url`
   recorded by `cloudflare:doctor` in console), worker mode, real IP on/visible, `EnsureNotThrottled` in
   `cms.auth.pipeline` (reported only when it is on and shared Cloudflare addresses break it; never suggested or

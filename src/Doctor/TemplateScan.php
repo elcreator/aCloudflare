@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * `$viewSource`), chunks (followed through `{{name}}` / `getChunk('name')`, also chunk in chunk),
  * snippets (for sendRedirect) and document content (for `[!...!]`). Partials a Blade view
  * `@include`s are not followed. Only documents the HTML rule would cache are listed: published,
- * not deleted, cacheable and text/html. Reports per template with a count and a capped sample,
- * since one layout may cover the whole site. Local DB/file reads only.
+ * not deleted, cacheable and text/html. Reports per template, and per snippet for document
+ * content, each with a count and a capped sample: a site of 10k pages stays a short report.
+ * Local DB/file reads only.
  */
 class TemplateScan
 {
@@ -44,7 +45,8 @@ class TemplateScan
     /**
      * @return array{templates: list<array{id: int, name: string, reasons: list<array{reason: string, via: string}>,
      *     documents: int, sample: list<array{id: int, title: string, url: ?string}>}>,
-     *     documents: list<array{id: int, title: string, url: ?string, reasons: list<array{reason: string, via: string}>}>,
+     *     documents: list<array{reasons: list<array{reason: string, via: string}>, documents: int,
+     *     sample: list<array{id: int, title: string, url: ?string}>}>,
      *     total: int}
      */
     public function scan(): array
@@ -90,9 +92,9 @@ class TemplateScan
             ];
         }
 
-        $documents = $this->documentsWithUncached($redirecting, $chunks, array_column($templates, 'id'));
+        [$documents, $count] = $this->documentsWithUncached($redirecting, $chunks, array_column($templates, 'id'));
 
-        return ['templates' => $templates, 'documents' => $documents, 'total' => $total + count($documents)];
+        return ['templates' => $templates, 'documents' => $documents, 'total' => $total + $count];
     }
 
     /** Whether a scan result (also one stored earlier) lists a reason anywhere. */
@@ -105,6 +107,50 @@ class TemplateScan
         }
 
         return false;
+    }
+
+    /**
+     * Reasons folded per snippet, for display: one snippet called from a template and several of
+     * its chunks is one row with every problem and every place. Reasons without a snippet (csrf, a
+     * view calling sendRedirect) group per reason. Reads `via` only, so stored scans fold too.
+     *
+     * @param list<array{reason: string, via: string}> $reasons
+     * @return list<array{name: string, reasons: list<string>, where: list<string>}>
+     */
+    public static function groups(array $reasons): array
+    {
+        $groups = [];
+
+        foreach ($reasons as $reason) {
+            $kind = (string) ($reason['reason'] ?? '');
+            [$key, $where, $name] = self::split($reason);
+            $groups[$key] ??= ['name' => $name, 'reasons' => [], 'where' => []];
+            $groups[$key]['reasons'][] = $kind;
+            $groups[$key]['where'][] = $where;
+        }
+
+        return array_values(array_map(static fn (array $group): array => [
+            'name' => $group['name'],
+            'reasons' => array_values(array_unique($group['reasons'])),
+            'where' => array_values(array_unique($group['where'])),
+        ], $groups));
+    }
+
+    /**
+     * @param array{reason?: string, via?: string} $reason
+     * @return array{0: string, 1: string, 2: string} group key, place (template, view, content, chunk:x), snippet name or ''
+     */
+    private static function split(array $reason): array
+    {
+        $via = (string) ($reason['via'] ?? '');
+        $kind = (string) ($reason['reason'] ?? '');
+        [$where, $name] = match (true) {
+            (bool) preg_match('/^(.*) \[!(.+)!\]$/', $via, $m) => [$m[1], $m[2]],
+            $kind === 'redirect' && preg_match('/^(.*) (\S+)$/', $via, $m) => [$m[1], $m[2]],
+            default => [$via, ''],
+        };
+
+        return [$name !== '' ? 'snippet:' . $name : 'reason:' . $kind, $where, $name];
     }
 
     /** @return list<string> names of snippets calling sendRedirect() */
@@ -247,46 +293,63 @@ class TemplateScan
     }
 
     /**
-     * Documents whose own content calls `[!...!]` or a flagged chunk, outside the flagged templates.
+     * Documents whose own content calls `[!...!]` or a flagged chunk, outside the flagged templates,
+     * grouped per snippet (or per reason without one) with a count and a capped sample. Every
+     * candidate is read, in batches; only sampled documents get a URL.
      *
      * @param list<string> $redirecting
      * @param array<string, list<array{reason: string, via: string}>> $chunks
      * @param list<int> $flaggedTemplates
-     * @return list<array{id: int, title: string, url: ?string, reasons: list<array{reason: string, via: string}>}>
+     * @return array{0: list<array{reasons: list<array{reason: string, via: string}>, documents: int,
+     *     sample: list<array{id: int, title: string, url: ?string}>}>, 1: int} groups, distinct documents
      */
     private function documentsWithUncached(array $redirecting, array $chunks, array $flaggedTemplates): array
     {
+        $groups = [];
+        $ids = [];
+
         try {
-            $rows = $this->cacheable()
+            $this->cacheable()
                 ->where(static function ($q) {
                     $q->where('content', 'like', '%[!%')->orWhere('content', 'like', '%{{%')->orWhere('content', 'like', '%[[%');
                 })
-                ->orderBy('id')
-                ->limit(500)
-                ->get(['id', 'pagetitle', 'template', 'content']);
+                ->select(['id', 'pagetitle', 'template', 'content'])
+                ->chunkById(500, function ($rows) use ($redirecting, $chunks, $flaggedTemplates, &$groups, &$ids): void {
+                    foreach ($rows as $row) {
+                        if (in_array((int) $row->template, $flaggedTemplates, true)) {
+                            continue;
+                        }
+
+                        foreach (self::unique(self::reasons((string) $row->content, $redirecting, $chunks, 'content')) as $reason) {
+                            $key = self::split($reason)[0];
+                            $groups[$key] ??= ['reasons' => [], 'documents' => 0, 'sample' => [], 'ids' => []];
+                            $groups[$key]['reasons'][] = $reason;
+
+                            if (!isset($groups[$key]['ids'][$row->id])) {
+                                $groups[$key]['ids'][$row->id] = true;
+                                $groups[$key]['documents']++;
+
+                                if (count($groups[$key]['sample']) < $this->sample) {
+                                    $groups[$key]['sample'][] = $this->document($row);
+                                }
+                            }
+
+                            $ids[$row->id] = true;
+                        }
+                    }
+                });
         } catch (\Throwable) {
-            return [];
+            return [[], 0];
         }
 
-        $found = [];
+        $groups = array_map(static fn (array $group): array => [
+            'reasons' => self::unique($group['reasons']),
+            'documents' => $group['documents'],
+            'sample' => $group['sample'],
+        ], array_values($groups));
+        usort($groups, static fn (array $a, array $b): int => $b['documents'] <=> $a['documents']);
 
-        foreach ($rows as $row) {
-            if (in_array((int) $row->template, $flaggedTemplates, true)) {
-                continue;
-            }
-
-            $reasons = self::unique(self::reasons((string) $row->content, $redirecting, $chunks, 'content'));
-
-            if ($reasons !== []) {
-                $found[] = $this->document($row) + ['reasons' => $reasons];
-            }
-
-            if (count($found) >= $this->sample * 5) {
-                break;
-            }
-        }
-
-        return $found;
+        return [$groups, count($ids)];
     }
 
     private function cacheable()

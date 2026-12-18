@@ -450,9 +450,11 @@ it('lists documents whose templates, chunks or snippets make output per visitor'
         ->and($templates[3]['reasons'][0]['via'])->toBe('chunk:inner')
         ->and($templates[4]['reasons'])->toBe([['reason' => 'csrf', 'via' => 'view']])
         ->and($templates[5]['reasons'])->toBe([['reason' => 'redirect', 'via' => 'template GoLogin']])
-        ->and($scan['documents'])->toHaveCount(1)
-        ->and($scan['documents'][0])->toMatchArray(['id' => 9, 'url' => '/news'])
-        ->and($scan['documents'][0]['reasons'][0])->toBe(['reason' => 'uncached', 'via' => 'content [!LatestNews!]'])
+        ->and($scan['documents'])->toBe([[
+            'reasons' => [['reason' => 'uncached', 'via' => 'content [!LatestNews!]']],
+            'documents' => 1,
+            'sample' => [['id' => 9, 'title' => 'News', 'url' => '/news']],
+        ]])
         ->and($scan['total'])->toBe(5);
 });
 
@@ -467,7 +469,8 @@ it('stores a scan run from the page and shows it on the Doctor tab', function ()
     expect($response->getStatusCode())->toBe(200)
         ->and(State::get(Dashboard::TEMPLATE_SCAN)['total'])->toBe(1)
         ->and($html)->toContain('data-acf-templates')
-        ->and($html)->toContain('#2 Cart')
+        ->and($html)->toContain('?a=16&amp;id=2" target="_blank" rel="noopener">#2</a> Cart')
+        ->and($html)->toContain('?a=27&amp;id=2" target="_blank" rel="noopener">2</a>')
         ->and($html)->toContain('Uncached snippet')
         ->and($html)->not->toContain('data-acf-csrf-advice');
 });
@@ -491,7 +494,52 @@ it('advises serving the CSRF token by script when a cacheable page prints one', 
         ->and(TemplateScan::found(null, 'csrf'))->toBeFalse()
         ->and($html)->toContain('data-acf-csrf-advice')
         ->and($html)->toContain('serve the token by script')
-        ->and($out->fetch())->toContain('csrf via template')->toContain('serve the token by script');
+        ->and($out->fetch())->toContain('csrf in template')->toContain('serve the token by script');
+});
+
+it('folds a snippet found in a template and its chunks into one row, and pages into a count with a sample', function () {
+    Capsule::table('site_snippets')->insert(['name' => 'mfkMember', 'snippet' => 'evo()->sendRedirect("/login");']);
+    Capsule::table('site_htmlsnippets')->insert([
+        ['name' => 'headCommon', 'snippet' => '[!mfkMember!]'],
+        ['name' => 'search', 'snippet' => '[!mfkMember!]'],
+    ]);
+    Capsule::table('site_templates')->insert(['id' => 4, 'templatename' => 'Category', 'templatealias' => '', 'content' => '[!mfkMember!] {{headCommon}} {{search}} <form>@csrf</form>']);
+
+    // Pages outside the template that call the snippet themselves: a count and a sample, never a row each.
+    for ($id = 10; $id < 40; $id++) {
+        Capsule::table('site_content')->insert(['id' => $id, 'parent' => 0, 'alias' => 'p' . $id, 'template' => 1, 'pagetitle' => 'P' . $id, 'content' => '[!mfkMember!]']);
+    }
+
+    $scan = (new TemplateScan(null, 3))->scan();
+    $groups = TemplateScan::groups($scan['templates'][0]['reasons']);
+
+    expect($groups)->toBe([
+        ['name' => 'mfkMember', 'reasons' => ['uncached', 'redirect'], 'where' => ['template', 'chunk:headCommon', 'chunk:search']],
+        ['name' => '', 'reasons' => ['csrf'], 'where' => ['template']],
+    ])
+        ->and($scan['documents'])->toHaveCount(1)
+        ->and($scan['documents'][0]['documents'])->toBe(30)
+        ->and($scan['documents'][0]['sample'])->toHaveCount(3)
+        ->and($scan['total'])->toBe(30);
+
+    State::put(Dashboard::TEMPLATE_SCAN, $scan);
+    acfViews($this->app);
+    $html = (string) (new PageController())->index(Request::create('https://site.test/manager/modules/abc/'));
+
+    expect(substr_count($html, '<code>mfkMember</code>'))->toBe(2)
+        ->and($html)->toContain('and 27 more')
+        ->and($html)->toContain('<code>chunk:headCommon</code>')
+        ->and($html)->toContain('<th>Snippet</th>');
+});
+
+it('still renders a scan stored before the grouping', function () {
+    State::put(Dashboard::TEMPLATE_SCAN, ['templates' => [], 'total' => 1, 'checked_at' => 'x', 'documents' => [
+        ['id' => 9, 'title' => 'News', 'url' => '/news', 'reasons' => [['reason' => 'uncached', 'via' => 'content [!LatestNews!]']]],
+    ]]);
+    acfViews($this->app);
+    $html = (string) (new PageController())->index(Request::create('https://site.test/manager/modules/abc/'));
+
+    expect($html)->toContain('Document 9')->toContain('<code>LatestNews</code>')->toContain('<code>/news</code>');
 });
 
 // ---------------------------------------------------------------- origin check

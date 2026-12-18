@@ -30,6 +30,12 @@ it('clamps limits to sane values', function () {
         ->and(Config::staleAfter())->toBe(60);
 });
 
+it('defines every English key once (PHP keeps the last of two silently)', function () {
+    preg_match_all("/^\s*'([a-z0-9_]+)'\s*=>/m", file_get_contents(dirname(__DIR__, 2) . '/lang/en/global.php'), $m);
+
+    expect(array_keys(array_filter(array_count_values($m[1]), static fn (int $n): bool => $n > 1)))->toBe([]);
+});
+
 it('ships only the English locale, with every key used by the code', function () {
     $root = dirname(__DIR__, 2);
     $english = require $root . '/lang/en/global.php';
