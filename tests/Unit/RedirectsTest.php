@@ -19,6 +19,7 @@ use Elcreator\aCloudflare\Redirects\RedirectSync;
 use Elcreator\aCloudflare\Redirects\RedirectSyncJob;
 use Elcreator\aCloudflare\Redirects\Sources;
 use Elcreator\aCloudflare\Rules\PhaseRules;
+use Elcreator\aCloudflare\Rules\BypassRegistry;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Zones\ZoneMap;
@@ -467,6 +468,22 @@ it('offers 404 paths from aAnalytics that are valid, unredirected and not dismis
     ]);
 });
 
+it('leaves out addresses that answer 404 by design', function () {
+    AcfTestCore::$config['error_page'] = 4;
+    AcfTestCore::$urls[4] = 'https://example.com/404';
+    BypassRegistry::saveUser(['paths' => ['/moved-cart'], 'cookies' => [], 'query_params' => []]);
+    // As aAnalytics names its beacon.
+    $this->app->make('events')->listen('aCloudflare.CollectBypass', static fn () => ['paths' => ['/_e', '/assets/e.js'], 'cookies' => [], 'query_params' => []]);
+    $this->app->instance(Signals::BINDING, new AcfNotFoundSignals(array_map(static fn ($path) => ['path' => $path, 'hits' => 9], [
+        '/_e', '/assets/e.js', '/install', '/install/index.php', '/404', '/404/',
+        '/installation', '/404-shoes', '/moved-cart', '/old-page',
+    ])));
+
+    $list = (new NotFoundSuggestions(new Sources(ACF_SSEO_ABSENT, new UrlBuilder('https://example.com/'))))->list();
+
+    expect(array_column($list, 'path'))->toBe(['/installation', '/404-shoes', '/moved-cart', '/old-page']);
+});
+
 it('has no suggestions without aAnalytics', function () {
     expect(NotFoundSuggestions::available())->toBeFalse()
         ->and((new NotFoundSuggestions(new Sources(ACF_SSEO_ABSENT)))->list())->toBe([])
@@ -481,7 +498,7 @@ it('writes an accepted suggestion to sSeo when it is installed, else to the pack
     $sseo = Capsule::table('s_redirects')->first();
 
     expect($toSSeo)->toBe('sseo')
-        ->and([$sseo->old_url, $sseo->new_url, (string) $sseo->type, $sseo->site_key])->toBe(['/old-page', '/new-page', '301', 'default'])
+        ->and([$sseo->old_url, $sseo->new_url, (string) $sseo->type, $sseo->site_key])->toBe(['/old-page', '/new-page', '301', 'all'])
         ->and($toList)->toBe('list')
         ->and(array_map(static fn ($r) => [$r['old_path'], $r['target'], $r['status'], $r['source']], RedirectList::all()))
         ->toBe([['/other', '/elsewhere', 302, 'suggestion']]);

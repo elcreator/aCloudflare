@@ -20,7 +20,14 @@ final class UrlBuilder
 {
     private static bool $warned = false;
 
-    public function __construct(private ?string $siteUrl = null)
+    /** @var array<int, string>|null sMultisite roots, read once per builder */
+    private ?array $roots = null;
+
+    /**
+     * @param \Closure(): ?array<int, string>|null $roots sMultisite document roots => host
+     *        ({@see ZoneMap::multisiteRoots()}); a test seam
+     */
+    public function __construct(private ?string $siteUrl = null, private ?\Closure $multisite = null)
     {
     }
 
@@ -102,19 +109,65 @@ final class UrlBuilder
             return null;
         }
 
+        // Not 'full': sMultisite's OnMakeDocUrl puts the owning site's domain in front of what
+        // makeUrl built, so a full URL became https://kids.example.comhttps://shop.example/page.
         try {
-            $url = (string) evo()->makeUrl($id, '', '', 'full');
+            $url = (string) evo()->makeUrl($id);
         } catch (\Throwable) {
             return null;
         }
 
-        return $url !== '' ? $this->absolute($url) : null;
+        if ($url === '') {
+            return null;
+        }
+
+        if (!preg_match('#^[a-z][a-z0-9+.-]*:#i', $url)) {
+            return $this->absolute($url, $this->siteHost($id));
+        }
+
+        // sMultisite's domain carries `server_protocol`, plain http in a console process: keep its host,
+        // take the scheme of the site URL (Cloudflare's cache key includes the scheme).
+        $host = ZoneMap::host($url);
+
+        if ($host === '' || $this->siteHost($id) === null || self::isLocal($host)) {
+            return $this->absolute($url);
+        }
+
+        $rest = (string) preg_replace('#^[a-z][a-z0-9+.-]*://[^/?\#]*#i', '', $url);
+
+        return $this->absolute($rest !== '' ? $rest : '/', $host);
+    }
+
+    /**
+     * The host of the sMultisite site a document belongs to: its top ancestor is the site's
+     * root document; a top-level page belongs to the default site. Null without sMultisite.
+     */
+    public function siteHost(int $id): ?string
+    {
+        if ($this->multisiteRoots() === []) {
+            return null;
+        }
+
+        $ancestors = (new DocumentTree($this))->ancestors($id);
+        $top = $ancestors !== [] ? end($ancestors) : $id;
+
+        return $this->roots[$top] ?? $this->roots[0] ?? null;
+    }
+
+    /**
+     * sMultisite root documents => host ([] without sMultisite). Root 0 is the default site.
+     *
+     * @return array<int, string>
+     */
+    public function multisiteRoots(): array
+    {
+        return $this->roots ??= ($this->multisite ?? static fn () => ZoneMap::multisiteRoots())() ?? [];
     }
 
     /**
      * A full URL on a loopback host moved onto `purge.site_url` when that pins a real site.
      *
-     * `makeUrl(..., 'full')` answers on the host the CMS runs under: http://localhost/ in a console
+     * makeUrl() answers on the host the CMS runs under: http://localhost/ in a console
      * process, or the local address of a site served behind a tunnel or in the demo. The pin says
      * which public origin those pages have; without it such URLs stay local and are never sent.
      */

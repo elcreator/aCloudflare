@@ -75,6 +75,14 @@ final class Config
         return (bool) static::get('api.fake_api', false);
     }
 
+    /** @return list<string>|null what the simulator grants; null = every permission */
+    public static function fakePermissions(): ?array
+    {
+        $granted = static::get('api.fake_permissions');
+
+        return is_array($granted) ? array_values(array_filter($granted, 'is_string')) : null;
+    }
+
     /**
      * Where a token saved from the manager goes. The default sits next to core/custom/.env and is
      * a dotfile like it: the CMS keeps core/ closed, and servers commonly refuse dotfiles too.

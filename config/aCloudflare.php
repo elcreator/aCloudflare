@@ -33,6 +33,9 @@ return [
         'timeout' => 20,
         // Answer every call from Api\FakeCloudflare instead of the network (demo and CI).
         'fake_api' => false,
+        // With fake_api: what the simulated token may do (null = everything). Names are
+        // FakeCloudflare::ALL_PERMISSIONS; leave some out to see how the page asks for them.
+        'fake_permissions' => null,
     ],
 
     'token' => [

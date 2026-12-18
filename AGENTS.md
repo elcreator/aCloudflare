@@ -11,7 +11,8 @@ notes, kept outside git; when it is absent, the code, its docblocks and this fil
 config/aCloudflare.php       merged under cms.settings.aCloudflare (site override: core/custom/config/cms/settings/aCloudflare.php)
 database/migrations/         acf_purge_jobs (+zone_id), acf_ip_actions (+zone_id), acf_state, acf_redirects; permissions acloudflare, acloudflare_manage
 lang/en/global.php           the only locale; other locales are produced by a translator afterwards
-views/                       page.blade.php (module page, plain Blade + inline JS; evo-ui assets only when present), denied.blade.php
+views/                       page.blade.php (module page, plain Blade + inline JS; evo-ui assets only when present), setup-steps.blade.php
+                             (how to connect a zone: Overview and every tab without one), denied.blade.php
 src/early.php                composer autoload.files: runs before the CMS; nothing from Illuminate or evo() here.
                              Calls Support\EdgeEnvironment::boot() (real visitor IP + scheme)
 resources/cloudflare-ips.php bundled Cloudflare ranges (fallback for core/custom/config/aCloudflare/ips.php)
@@ -29,7 +30,9 @@ src/Support/                 Config, Lang, Paths, State (acf_state JSON), TokenS
                              EdgeEnvironment (pure apply()), EdgeSettings (realip.php toggle, file IO), EdgeRanges
                              (cache/bundled ranges, refresh from GET /ips), WhatSiteSees (settings-page check)
 src/Zones/ZoneMap            host / sMultisite key -> zone id; stored in core/custom/config/aCloudflare/zones.php
-src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck
+src/Zones/ZoneDetector       fills sites without a zone from GET /zones (longest domain suffix; never touches a set id)
+src/Api/                     Client (Guzzle), ApiException, Response, FakeCloudflare (handler), TokenCheck, TokenPermissions
+                             (the permission rows: page table + create-token links)
 src/Purge/                   PurgeCollector (request singleton), Purger (send + journal), PurgeJob (`purge`), UrlBuilder,
                              DocumentTree (site_content parents/children + makeUrl)
 src/Listeners/DocumentEvents CMS document/layout events, OnSiteRefresh, CommandFinished(cache:clear-full) -> collector
@@ -121,9 +124,34 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   `POST purge_cache {"files": []}`, rejected as invalid, never a real purge. Analytics counts only when GraphQL
   returns the zone. GraphQL (`Client::graphql`) has
   its own envelope: HTTP 200 with `errors[].extensions.code = authz`.
+- **Token permissions shown to a person** come only from `TokenPermissions::ROWS` (sets minimal / full / extra, nothing
+  mandatory); docs/configuration.md repeats the table. The create-token link uses Cloudflare's template URL: user tokens
+  take short keys only and unknown keys are dropped silently. Documented keys have `sure`; `cache_settings` and
+  `zone_waf` are UNVERIFIED, `single_redirect` / `bot_management` are guesses after the group names (all marked `*`
+  on the page). Probes are
+  GETs: "available" may mean Read only. `bot_management` needs Bot Management Edit, not Zone Settings; not probed,
+  because an unknown answer would keep the whole check from being cached.
+- **Missing permission -> Cloudflare link**: `Client` records the paths Cloudflare refused for a permission (not
+  GraphQL, which refuses plan datasets alike; not a bad token: 401, 1000, 6003, 6111) until `Client::refusals()`. `Controller::respond($action, $row)`: every route that
+  calls Cloudflare names its `TokenPermissions::ROWS` key; a refusal (row from `TokenPermissions::forPath()`, else the
+  route's) or an outcome `status` read_only|denied adds `permission {key, label, edit, create, message}` to the answer
+  (ok or not). `token/check` passes none (the table shows it). `edit` = the token list: Cloudflare documents no edit
+  URL and no edit prefill; editing keeps the token value (UNVERIFIED: not stated in the docs). The page shows it (flash stored as JSON), renders the same
+  link for false table rows and stored read-only states (`views/permission-fix.blade.php`), and after a
+  `data-acf-cloudflare` click re-runs `token/check` when the tab is shown again (managers only, sessionStorage flag).
+  `api.fake_permissions` limits the simulator for the demo.
+- **ZoneDetector** runs on POST `/zones/detect` and before every `/token/check` (the token form chains into it), never
+  on render. Answers `detect {found, message}`; the explicit button gets 422 when nothing was found. Sites without an
+  id of their own are open; one inheriting the default keeps it unless the token sees the default zone and it serves
+  another domain (multisite: each domain its own zone). `setup.unzoned` lists sites without any zone for the Overview.
 - **ZoneMap** reads zones.php with `require` (not `config()`, which is compiled into a cache) and calls
   `opcache_invalidate` after writing. Sites: sMultisite (`class_exists` + `check_sMultisite` + `s_multisites`, active
-  rows, key + domain), else `EVO_SITE_HOSTNAMES` (comma list), else the site URL host. `www.` is matched both ways.
+  rows, key + domain; a local/empty `default` domain falls back to `EVO_SITE_HOSTNAMES` / `purge.site_url` /
+  `site_url`), else `EVO_SITE_HOSTNAMES` (comma list), else the site URL host. `www.` is matched both ways.
+- **sMultisite document URLs**: never `makeUrl(..., 'full')`: sMultisite's `OnMakeDocUrl` (backend, also console)
+  prefixes its domain to what makeUrl built, so 'full' doubles the origin. `UrlBuilder::forDocument()` takes
+  `makeUrl($id)`: absolute (the listener) as is, a path onto `siteHost($id)` (top ancestor = `s_multisites.resource`,
+  top-level pages = resource 0 = default site; `ZoneMap::multisiteRoots()`), else the site URL.
 
 - **Purge flow**: `PurgeCollector::instance()->add(urls, reason, host?, documentId?)` / `all(reason, host?)` only
   collect; one `evo()->deferAfterResponse()` flush per request (console: held until `OnCacheCleared`, any
@@ -176,7 +204,7 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
 - **`aCloudflare.Purged`** payload: `{host, urls: list, all: bool, reason (comma-joined), at: ATOM}`, one per host.
 - **Manager page / HTTP contract** (routes relative to the module group): `GET /` page, `GET /status`,
   POST `/purge` (`urls` text|list + `host`, or `document`), `/purge-everything` (`confirm`=1, also clears
-  `layout_change_pending`), `/layout/dismiss`, `/token` (`token`), `/token/check` (calls Cloudflare), `/zones`
+  `layout_change_pending`), `/layout/dismiss`, `/token` (`token`), `/token/check` (calls Cloudflare), `/zones/detect`, `/zones`
   (`zones[siteKey]` + `default`; missing `default` keeps the current one; '' = inherit the default; stored keys that
   are not discovered sites survive; the form shows `ZoneMap::stored()` ids, never the inherited default as a value), `/realip` (`enabled`). Answers
   `{ok:true,...}` or `{ok:false,error,message[,errors]}` with 403 forbidden / 419 csrf / 422 invalid|nothing / 500 store.
@@ -251,12 +279,14 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
 - **Settings doctor** (`Doctor\ZoneDoctor`): `run()` sends GETs only (`zones/<id>/settings` + Smart Tiered Cache at
   `cache/tiered_cache_smart_topology_enable`, which is not under `settings/`) and stores acf_state `settings_doctor`
   `{zones: {<id>: {checked_at, error, can_edit, items: {key: {value, editable, status ok|warn|bad|unavailable, fix}}}}}`.
-  `fix($zone, $key)` takes only the key: the value comes from `RECOMMENDATIONS` (SSL steps Flexible/off -> Full ->
-  Strict, never straight to Strict), the zone must be mapped and checked; the cached item is updated from the PATCH
+  `fix($zone, $key, $value = null)`: without a value the recommendation (SSL steps Flexible/off -> Full ->
+  Strict, never straight to Strict); a posted value must be one of `ZoneDoctor::OPTIONS[$key]` (else 422 `value`, no
+  request), so a setting can be changed back or to another value (page: a select on every editable row, also OK ones;
+  CLI `--value=`). The zone must be mapped and checked; the cached item is updated from the PATCH
   answer (no re-read). Edit right cannot be probed (the token check GET proves Read only): an auth refusal of a PATCH
   sets `can_edit = false` (read-only report, no buttons, later fixes send nothing) until the next `run()`. Absent or
   `editable: false` settings are `unavailable`, never a failure. Nothing is ever changed without a click /
-  `cloudflare:doctor --fix=<key> --zone=<id>`. Setting ids/values are UNVERIFIED against a live zone.
+  `cloudflare:doctor --fix=<key> --zone=<id> [--value=]`. Setting ids/values and the option lists are UNVERIFIED against a live zone.
 - **Template scan** (`Doctor\TemplateScan`): `[!x!]`, `csrf_token()`/`@csrf`/`csrf_field()`, calls of snippets with
   `sendRedirect(` in DB templates, their Blade view (`tpl-<id>` / alias via the view factory, seam), chunks (fixed
   point over chunk-in-chunk) and document content; only published, cacheable, text/html documents; per template a
@@ -373,7 +403,9 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   wins per zone+hosts+path): package list (manual, suggestion), sSeo (`class_exists` + `s_redirects`; columns
   `old_url/new_url/type/site_key` UNVERIFIED; site_key = a ZoneMap entry key -> that site's hosts, else the old URL's
   host, else every zone), `move` rows, published weblinks (`type = reference`, content id / `[~id~]` anywhere / URL;
-  status `redirects.weblink_status` 302 like the core; always host-less). Old addresses: path only
+  status `redirects.weblink_status` 302 like the core; host = `UrlBuilder::siteHost()` under sMultisite, else
+  host-less; sMultisite root weblinks are skipped). An item whose `site_key` is a known site without a zone is
+  skipped as `no_zone` (never every zone). Old addresses: path only
   (query/fragment/`*`/quotes/backslash/space skipped with a reason, shown on the tab); targets live in
   `action_parameters` only. **Targets stay site paths** (`Sources::resolveTarget`: `[~id~]` -> document path, a URL on a
   local host -> its path) and get `https://<rule host>` in `RedirectSync::targetOn()` (the item's host, else the first
@@ -389,9 +421,12 @@ ci/                          shared Evo plugin pipeline copied from aMount (only
   `makeUrl()` still answers the old URL. Rows targeting the old URL are repointed to `[~id~]` (no chains); a row that
   resolves to its own address (moved back) is skipped as `loop`. Queues `redirects_sync` when redirect state exists.
   Only the document itself (descendants are not logged).
+- **404 suggestions** skip addresses that 404 by design (`NotFoundSuggestions::ownPaths()`): every bypass registry source
+  except the person's own list (manager, `/install`, package endpoints such as aAnalytics' `/_e`, which it names on
+  `aCloudflare.CollectBypass`) and the `error_page` document, under every sLang prefix.
 - **404 suggestions** (`Signals::notFoundReport`, rows read as `{path|url, hits|count, referrers|top_referrers}`):
   only paths passing `Sources::reason()`, minus redirected and dismissed (acf_state `redirect_suggestions_dismissed`).
-  Accept -> plain insert into `s_redirects` (site_key `default`, sSeo model events do not fire) when sSeo is available,
+  Accept -> plain insert into `s_redirects` (site_key `all`: sSeo matches only `all` without sMultisite; model events do not fire) when sSeo is available,
   else `acf_redirects` source `suggestion`. Routes: POST `/redirects/save` (`old`, `target`, `status`, `host?`),
   `/redirects/delete` (`id`), `/redirects/apply` (`zone?`), `/redirects/remove` (`confirm`),
   `/redirects/suggestion/accept` (`path`, `target`, `status`), `/redirects/suggestion/dismiss` (`path`). List changes

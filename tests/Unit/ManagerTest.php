@@ -1,7 +1,9 @@
 <?php
 
 use Elcreator\aCloudflare\Api\Client;
+use Elcreator\aCloudflare\Api\FakeCloudflare;
 use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Api\TokenPermissions;
 use Elcreator\aCloudflare\Http\Controllers\ApiController;
 use Elcreator\aCloudflare\Http\Controllers\PageController;
 use Elcreator\aCloudflare\Listeners\DocumentEvents;
@@ -13,6 +15,7 @@ use Elcreator\aCloudflare\Support\EdgeSettings;
 use Elcreator\aCloudflare\Support\Paths;
 use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
+use Elcreator\aCloudflare\Zones\ZoneDetector;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -97,6 +100,7 @@ it('refuses every change to a manager who may only look', function () {
         fn () => $controller->saveToken(acfPost('token', ['token' => ACF_TOKEN])),
         fn () => $controller->checkToken(acfPost('token/check')),
         fn () => $controller->saveZones(acfPost('zones', ['zones' => ['example.com' => ACF_ZONE]])),
+        fn () => $controller->detectZones(acfPost('zones/detect')),
         fn () => $controller->realIp(acfPost('realip', ['enabled' => '1'])),
         fn () => $controller->dismissLayout(acfPost('layout/dismiss')),
     ];
@@ -495,6 +499,69 @@ it('validates zone ids and site keys', function () {
     expect((new ZoneMap($this->zones->file(), [['key' => 'example.com', 'hosts' => ['example.com']]]))->zoneForKey('example.com'))->toBe(ACF_ZONE);
 });
 
+it('finds the zones on request and says why when it cannot', function () {
+    $detect = function (callable $handler) {
+        $this->zones->save([]);
+        $this->app->instance(ZoneDetector::class, new ZoneDetector($this->zones, $this->tokens, new Client('tok-test', $handler)));
+
+        return (new ApiController())->detectZones(acfPost('zones/detect'));
+    };
+
+    $noToken = $detect(acfMockHandler([]));
+    $this->tokens->save(ACF_TOKEN);
+    $found = $detect(new FakeCloudflare());
+    $saved = $this->zones->zoneForKey('example.com');
+    $other = $detect(new FakeCloudflare(null, [ACF_ZONE => 'other.test']));
+    $denied = $detect(new FakeCloudflare(['cache_purge']));
+
+    expect($noToken->getStatusCode())->toBe(422)
+        ->and(acfJson($found)['detect'])->toMatchArray(['found' => ['example.com' => 'example.com'], 'message' => 'Found: example.com.'])
+        ->and($saved)->toBe(FakeCloudflare::ZONE_ID)
+        ->and($other->getStatusCode())->toBe(422)
+        ->and(acfJson($other)['message'])->toBe('No zone found for example.com. If the domain is in your Cloudflare account, the token\'s Zone Resources leave it out: edit the token there. The token can see: other.test.')
+        ->and($denied->getStatusCode())->toBe(422)
+        ->and(acfJson($denied)['message'])->toContain('Zone → Zone → Read')
+        ->and($this->zones->zoneIds())->toBe([]);
+});
+
+it('fills an empty zone map along with the token check, and a refused list does not stop the check', function () {
+    config(['cms.settings.aCloudflare.api.fake_api' => true]);
+    $this->zones->save([]);
+
+    $body = acfJson((new ApiController())->checkToken(acfPost('token/check')));
+
+    expect($body['ok'])->toBeTrue()
+        ->and($body['check']['ok'])->toBeTrue()
+        ->and($body['detect']['message'])->toBe('Found: example.com.')
+        ->and($this->zones->zoneForKey('example.com'))->toBe(FakeCloudflare::ZONE_ID);
+
+    $this->zones->save([]);
+    $this->app->instance(ZoneDetector::class, new ZoneDetector($this->zones, $this->tokens, new Client('tok-test', new FakeCloudflare([]))));
+    $body = acfJson((new ApiController())->checkToken(acfPost('token/check')));
+
+    expect($body['ok'])->toBeTrue()->and($body['detect'])->toBe(['found' => [], 'message' => null]);
+});
+
+it('explains the setup on every tab that needs a zone, until there is one', function () {
+    acfViews($this->app);
+    $render = static fn () => (new PageController())->index(Request::create('https://site.test/manager/modules/abc'));
+
+    $this->zones->save([]);
+    $without = $render();
+    $this->zones->save([], ACF_ZONE);
+    $noToken = $render();
+    $this->tokens->save(ACF_TOKEN);
+    $with = $render();
+
+    // Overview, cache rules, redirects, doctor, security, analytics.
+    expect(substr_count($without, 'data-acf-setup'))->toBe(6)
+        ->and(substr_count($noToken, 'data-acf-setup'))->toBe(1)
+        ->and($with)->not->toContain('data-acf-setup')
+        // The permission table stays.
+        ->and(substr_count($with, 'data-acf-permission='))->toBe(count(TokenPermissions::ROWS))
+        ->and($with)->toContain('Zone → Cache Rules → Edit');
+});
+
 it('turns the real IP override on and off', function () {
     $controller = new ApiController();
 
@@ -515,7 +582,8 @@ it('has every dynamic page key in English', function () {
     $english = require dirname(__DIR__, 2) . '/lang/en/global.php';
     $keys = [
         ...array_map(static fn ($t) => 'tab_' . $t, ['overview', 'rules', 'redirects', 'doctor', 'security', 'analytics']),
-        ...array_map(static fn ($f) => 'feature_' . $f, array_keys(TokenCheck::FEATURES)),
+        ...array_map(static fn ($p) => 'perm_' . $p, array_keys(TokenPermissions::ROWS)),
+        ...array_map(static fn ($s) => 'perm_set_' . $s, [TokenPermissions::MINIMAL, TokenPermissions::FULL, TokenPermissions::EXTRA]),
         'state_yes', 'state_no', 'state_unknown',
     ];
 

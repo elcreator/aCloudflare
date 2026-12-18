@@ -43,7 +43,7 @@
         .acf-tabs button[aria-selected="true"] { color: var(--acf-text); border-bottom-color: #f38020; font-weight: 600; }
         .acf-panel[hidden] { display: none; }
         .acf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-        .acf-card { background: var(--acf-card); border: 1px solid var(--acf-line); border-radius: 6px; padding: 14px 16px; }
+        .acf-card { background: var(--acf-card); border: 1px solid var(--acf-line); border-radius: 6px; padding: 14px 16px; min-width: 0; overflow-wrap: break-word; }
         .acf-wide { grid-column: 1 / -1; }
         .acf dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
         .acf dt { color: var(--acf-soft); }
@@ -64,6 +64,15 @@
         .acf button.acf-danger { background: #c0392b; border-color: #c0392b; color: #fff; }
         .acf button:disabled { opacity: .55; cursor: not-allowed; }
         .acf .acf-muted { color: var(--acf-muted); }
+        .acf .acf-row > span { min-width: 0; }
+        .acf [data-acf-permissions] .acf-badge { white-space: nowrap; }
+        .acf .acf-perm-name { display: inline; padding: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; cursor: copy; text-decoration: underline dotted; text-underline-offset: 3px; }
+        .acf .acf-perm-name svg { width: 0.95em; height: 0.95em; margin-left: 3px; vertical-align: -0.1em; opacity: 0.7; }
+        .acf .acf-perm-name:hover svg, .acf .acf-perm-name:focus-visible svg { opacity: 1; }
+        .acf .acf-perm-name.acf-copied { text-decoration-style: solid; }
+        .acf .acf-perm-scope { font-weight: 400; }
+        .acf .acf-perm-fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+        .acf .acf-message .acf-row { margin-top: 6px; }
         .acf .acf-badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; color: var(--acf-text); background: var(--acf-chip); }
         .acf .acf-yes, .acf .acf-done { background: var(--acf-yes-bg); color: var(--acf-yes); }
         .acf .acf-no, .acf .acf-failed { background: var(--acf-no-bg); color: var(--acf-no); }
@@ -77,10 +86,13 @@
         .acf .acf-rule-list td:last-child { width: 1%; white-space: nowrap; text-align: right; }
         .acf .acf-rule-list input[data-acf-filter] { margin: 0 0 6px; }
         .acf button.acf-part { padding: 1px 8px; font-weight: 600; min-width: 34px; }
+        .acf a.acf-btn { display: inline-block; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--acf-edge); color: var(--acf-text); background: var(--acf-button); text-decoration: none; }
+        .acf .acf-steps { margin: 0; padding-left: 20px; }
+        .acf .acf-steps li { margin-bottom: 10px; }
         .acf .acf-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: var(--acf-chip); color: var(--acf-text); }
     </style>
 </head>
-<body class="acf {{ $theme['classes'] }}" data-theme="{{ $theme['theme'] }}" data-theme-mode="{{ $theme['mode'] }}" data-base-url="{{ $baseUrl }}" data-csrf="{{ $csrf }}">
+<body class="acf {{ $theme['classes'] }}" data-theme="{{ $theme['theme'] }}" data-theme-mode="{{ $theme['mode'] }}" data-base-url="{{ $baseUrl }}" data-csrf="{{ $csrf }}"@if ($manage) data-acf-manage @endif>
 <h1>{{ $t('module_title') }}</h1>
 
 <div id="acf-message" class="acf-notice acf-message" role="status" hidden></div>
@@ -109,6 +121,24 @@
 
 <section class="acf-panel" data-acf-panel="overview">
     <div class="acf-grid">
+        @if (!$d['setup']['token'] || !$d['setup']['zone'])
+            <div class="acf-card acf-wide">
+                <h2>{{ $t('setup_title') }}</h2>
+                @include('aCloudflare::setup-steps')
+            </div>
+        @elseif ($d['setup']['unzoned'] !== [])
+            <div class="acf-card acf-wide" data-acf-unzoned>
+                <p class="acf-notice acf-error">{{ $t('zones_unzoned', ['hosts' => implode(', ', $d['setup']['unzoned'])]) }}</p>
+                <div class="acf-row">
+                    @if ($manage)
+                        <button type="button" class="acf-btn acf-primary" data-acf-post="zones/detect">{{ $t('page_zones_detect') }}</button>
+                    @endif
+                    <a class="acf-btn" href="{{ $d['setup']['edit'] }}" target="_blank" rel="noopener noreferrer" data-acf-cloudflare>{{ $t('perm_edit_token') }}</a>
+                </div>
+                <p class="acf-muted">{{ $t('zones_unzoned_hint') }}</p>
+            </div>
+        @endif
+
         <div class="acf-card">
             <h2>{{ $t('page_connection') }}</h2>
             <dl>
@@ -142,30 +172,13 @@
             @endif
         </div>
 
-        <div class="acf-card">
-            <h2>{{ $t('page_features') }}</h2>
-            <table>
-                <thead><tr><th>{{ $t('page_feature') }}</th><th>{{ $t('page_permission') }}</th><th></th></tr></thead>
-                <tbody>
-                @foreach ($d['features'] as $feature => $needs)
-                    @php $granted = $check === null ? null : (bool) ($check['features'][$feature] ?? false); @endphp
-                    <tr>
-                        <td>{{ $t('feature_' . $feature) }}</td>
-                        <td class="acf-muted">{{ implode(', ', array_map(static fn ($p) => $d['permissions'][$p] ?? $p, $needs)) }}</td>
-                        <td><span class="acf-badge acf-{{ $state($granted) }}">{{ $t('state_' . $state($granted)) }}</span></td>
-                    </tr>
-                @endforeach
-                </tbody>
-            </table>
-        </div>
-
         @if ($manage)
             <div class="acf-card">
                 <h2>{{ $t('page_token_save') }}</h2>
                 @if ($token['shadowed'])
                     <p class="acf-notice">{{ $t('page_token_shadowed') }}</p>
                 @endif
-                <form data-acf-form="token" autocomplete="off">
+                <form data-acf-form="token" data-acf-then="token/check" autocomplete="off">
                     <input type="password" name="token" autocomplete="new-password" aria-label="{{ $t('page_token') }}">
                     <div class="acf-row">
                         <button type="submit" class="acf-btn acf-primary">{{ $t('page_save') }}</button>
@@ -207,10 +220,52 @@
                     </tbody>
                 </table>
                 @if ($manage)
-                    <div class="acf-row"><button type="submit" class="acf-btn">{{ $t('page_save') }}</button></div>
+                    <div class="acf-row">
+                        <button type="submit" class="acf-btn">{{ $t('page_save') }}</button>
+                        @if ($d['setup']['token'])
+                            <button type="button" class="acf-btn" data-acf-post="zones/detect">{{ $t('page_zones_detect') }}</button>
+                        @endif
+                    </div>
                 @endif
             </form>
+            <p class="acf-muted">{{ $t('page_zones_hint') }}</p>
             <p class="acf-muted">{{ $d['zones']['file'] }}</p>
+        </div>
+
+        <div class="acf-card acf-wide" data-acf-permissions>
+            <h2>{{ $t('page_features') }}</h2>
+            <p>{{ $t('perm_intro') }}</p>
+            @if ($d['setup']['missing'] !== [])
+                <div class="acf-notice acf-error" data-acf-missing>
+                    <p>{{ $t('perm_missing', ['rows' => implode(', ', $d['setup']['missing'])]) }}</p>
+                    <div class="acf-row"><a class="acf-btn acf-primary" href="{{ $d['setup']['edit'] }}" target="_blank" rel="noopener noreferrer" data-acf-cloudflare>{{ $t('perm_edit_token') }}</a>@if ($manage) <button type="button" class="acf-btn" data-acf-post="token/check">{{ $t('page_check_now') }}</button>@endif</div>
+                    <p class="acf-muted">{{ $t('perm_edit_how') }}</p>
+                </div>
+            @endif
+            <table>
+                <thead><tr><th>{{ $t('page_permission') }}</th><th>{{ $t('perm_gives') }}</th><th>{{ $t('perm_set') }}</th><th>{{ $t('page_check') }}</th></tr></thead>
+                <tbody>
+                @foreach ($d['setup']['permissions'] as $perm)
+                    <tr data-acf-permission="{{ $perm['key'] }}">
+                        <td><strong>{{ $perm['label'] }}</strong>@if (!$perm['sure'])&nbsp;*@endif</td>
+                        <td>{{ $t('perm_' . $perm['key']) }}</td>
+                        <td><span class="acf-badge">{{ $t('perm_set_' . $perm['set']) }}</span></td>
+                        <td>
+                            <span class="acf-badge acf-{{ $state($perm['granted']) }}">{{ $t($perm['probed'] ? 'state_' . $state($perm['granted']) : 'state_unprobed') }}</span>
+                            @if ($perm['granted'] === false)
+                                <div><a href="{{ $d['setup']['edit'] }}" target="_blank" rel="noopener noreferrer" data-acf-cloudflare>{{ $t('perm_add') }}</a></div>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+                </tbody>
+            </table>
+            <p class="acf-muted">{{ $t('perm_by_hand') }}</p>
+            <p class="acf-muted">{{ $t('perm_read_only_probe') }}</p>
+            <div class="acf-row">
+                <a class="acf-btn" href="{{ $d['setup']['links']['minimal'] }}" target="_blank" rel="noopener noreferrer">{{ $t('setup_link_minimal') }}</a>
+                <a class="acf-btn" href="{{ $d['setup']['links']['full'] }}" target="_blank" rel="noopener noreferrer">{{ $t('setup_link_full') }}</a>
+            </div>
         </div>
 
         @if ($manage)
@@ -322,6 +377,7 @@
             @endif
             @if ($rules['zones'] === [])
                 <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+                @include('aCloudflare::setup-steps', ['elsewhere' => true])
             @elseif ($manage)
                 <div class="acf-row">
                     <button type="button" class="acf-btn acf-primary" data-acf-post="rules/apply">{{ $t('rules_apply') }}</button>
@@ -454,6 +510,13 @@
 @php $doctor = $d['doctor']; @endphp
 <section class="acf-panel" data-acf-panel="doctor" hidden>
     <div class="acf-grid">
+        @if (!$d['setup']['zone'])
+            <div class="acf-card acf-wide">
+                <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+                @include('aCloudflare::setup-steps', ['elsewhere' => true])
+            </div>
+        @endif
+
         <div class="acf-card acf-wide">
             <p>{{ $t('doctor_intro') }}</p>
             @if ($manage)
@@ -477,7 +540,7 @@
                     <p class="acf-notice acf-error">{{ $zone['error'] }}</p>
                 @endif
                 @if ($zone['read_only'])
-                    <p class="acf-notice" data-acf-read-only>{{ $t('doctor_read_only') }}</p>
+                    <div class="acf-notice" data-acf-read-only><p>{{ $t('doctor_read_only') }}</p>@include('aCloudflare::permission-fix', ['row' => 'settings_doctor'])</div>
                 @endif
                 @if ($zone['items'] !== [])
                     <table>
@@ -487,11 +550,26 @@
                             @php $badge = ['ok' => 'yes', 'warn' => 'unknown', 'bad' => 'no', 'unavailable' => ''][$item['status']] ?? ''; @endphp
                             <tr>
                                 <td><strong>{{ $item['title'] }}</strong><div class="acf-muted">{{ $item['why'] }}</div></td>
-                                <td><code>{{ is_scalar($item['value']) ? (string) $item['value'] : '-' }}</code></td>
+                                <td><code>{{ $item['value_label'] }}</code></td>
                                 <td><span class="acf-badge acf-{{ $badge }}">{{ $t('doctor_status_' . $item['status']) }}</span></td>
                                 <td>
                                     @if ($item['fixable'])
-                                        <button type="button" class="acf-btn" data-acf-post="doctor/fix" data-acf-data="{{ json_encode(['zone' => $zone['zone'], 'key' => $item['key']]) }}">{{ $t('doctor_fix', ['value' => (string) $item['fix']]) }}</button>
+                                        <button type="button" class="acf-btn" data-acf-post="doctor/fix" data-acf-data="{{ json_encode(['zone' => $zone['zone'], 'key' => $item['key']]) }}">{{ $t('doctor_fix', ['value' => $item['fix_label']]) }}</button>
+                                    @endif
+                                    @if ($item['options'] !== [])
+                                        <form class="acf-row acf-doctor-set" data-acf-form="doctor/fix" data-acf-doctor-set="{{ $item['key'] }}"@if ($item['key'] === 'ssl') data-acf-confirm="{{ $t('doctor_ssl_confirm') }}"@endif>
+                                            <input type="hidden" name="zone" value="{{ $zone['zone'] }}">
+                                            <input type="hidden" name="key" value="{{ $item['key'] }}">
+                                            <select name="value" aria-label="{{ $t('doctor_set_label', ['setting' => $item['title']]) }}">
+                                                @if (!array_key_exists((string) $item['value'], $item['options']))
+                                                    <option value="{{ (string) $item['value'] }}" selected>{{ $item['value_label'] }}</option>
+                                                @endif
+                                                @foreach ($item['options'] as $optionValue => $optionLabel)
+                                                    <option value="{{ $optionValue }}" {{ (string) $item['value'] === (string) $optionValue ? 'selected' : '' }}>{{ $optionLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                            <button type="submit" class="acf-btn">{{ $t('doctor_set') }}</button>
+                                        </form>
                                     @endif
                                 </td>
                             </tr>
@@ -577,6 +655,13 @@
 @endphp
 <section class="acf-panel" data-acf-panel="security" hidden>
     <div class="acf-grid">
+        @if (!$d['setup']['zone'])
+            <div class="acf-card acf-wide">
+                <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+                @include('aCloudflare::setup-steps', ['elsewhere' => true])
+            </div>
+        @endif
+
         <div class="acf-card" data-acf-turnstile>
             <h2>{{ $t('turnstile_title') }}</h2>
             <p>{{ $t('turnstile_intro') }}</p>
@@ -806,6 +891,7 @@
                             <td>
                                 @if ($item['read_only'])
                                     <span class="acf-muted">{{ $t('toggle_read_only') }}</span>
+                                    @include('aCloudflare::permission-fix', ['row' => \Elcreator\aCloudflare\Security\Toggles::TOGGLES[$item['key']]['path'] === 'bot_management' ? 'bots' : 'settings_doctor'])
                                 @elseif ($manage && $item['on'] !== null)
                                     <button type="button" class="acf-btn" data-acf-post="security/toggle" data-acf-data="{{ json_encode(['zone' => $tz['zone'], 'key' => $item['key'], 'enabled' => $item['on'] ? '0' : '1']) }}" @if (!$item['on']) data-acf-confirm="{{ $item['warn'] }}" @endif>{{ $item['on'] ? $t('toggle_turn_off') : $t('toggle_turn_on') }}</button>
                                 @endif
@@ -827,6 +913,13 @@
 @endphp
 <section class="acf-panel" data-acf-panel="analytics" hidden>
     <div class="acf-grid">
+        @if (!$d['setup']['zone'])
+            <div class="acf-card acf-wide">
+                <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+                @include('aCloudflare::setup-steps', ['elsewhere' => true])
+            </div>
+        @endif
+
         <div class="acf-card acf-wide">
             <p>{{ $t('analytics_intro') }}</p>
             @foreach ($an['zones'] as $zone)
@@ -835,7 +928,7 @@
                     {{ $zone['fetched_at'] ? $t('analytics_updated', ['at' => $zone['fetched_at']]) : $t('analytics_never') }}
                 </p>
                 @if ($zone['denied'])
-                    <p class="acf-notice acf-error" data-acf-analytics-denied>{{ $t('analytics_denied') }}</p>
+                    <div class="acf-notice acf-error" data-acf-analytics-denied><p>{{ $t('analytics_denied') }}</p>@include('aCloudflare::permission-fix', ['row' => 'analytics'])</div>
                 @elseif ($zone['error'])
                     <p class="acf-notice acf-error">{{ $zone['error'] }}</p>
                 @endif
@@ -954,6 +1047,7 @@
                         <td>
                             @if (($rum['read_only'] ?? false) === true)
                                 <span class="acf-muted">{{ $t('analytics_rum_read_only') }}</span>
+                                @include('aCloudflare::permission-fix', ['row' => 'rum'])
                             @elseif (!empty($rum['error']))
                                 <span class="acf-muted">{{ $rum['error'] }}</span>
                             @endif
@@ -983,6 +1077,7 @@
             </p>
             @if ($rd['zones'] === [])
                 <p class="acf-notice">{{ $t('rules_no_zones') }}</p>
+                @include('aCloudflare::setup-steps', ['elsewhere' => true])
             @elseif ($manage)
                 <div class="acf-row">
                     <button type="button" class="acf-btn acf-primary" data-acf-post="redirects/apply">{{ $t('redirects_apply') }}</button>
@@ -1145,6 +1240,16 @@
     'failed' => $t('page_failed'),
     'network' => $t('page_network_error'),
     'fix_read_only' => $t('doctor_fix_read_only'),
+    'edit_token' => $t('perm_edit_token'),
+    'check_now' => $t('page_check_now'),
+    'copy_group' => $t('perm_copy_group'),
+    'copied' => $t('perm_copied'),
+    'scope_account' => $t('perm_scope_account'),
+    'scope_user' => $t('perm_scope_user'),
+    'create_token' => $t('perm_create_token'),
+    'edit_how' => $t('perm_edit_how'),
+    'rechecking' => $t('perm_rechecking'),
+    'rechecked' => $t('perm_rechecked'),
     'fix_failed' => $t('doctor_fix_failed'),
     'cached' => $t('rules_cached'),
     'not_cached' => $t('rules_not_cached'),
@@ -1164,16 +1269,166 @@
     var box = document.getElementById('acf-message');
     var FLASH = 'acf-flash';
 
-    function show(text, kind) {
-        box.textContent = text;
+    var AWAY = 'acf-cloudflare-away';
+
+    function link(href, text, primary) {
+        var a = document.createElement('a');
+        a.className = 'acf-btn' + (primary ? ' acf-primary' : '');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = text;
+        a.addEventListener('click', away);
+        return a;
+    }
+
+    // `permission`: the token row Cloudflare refused, with links to add it (the server builds the URLs).
+    function show(text, kind, permission) {
+        box.textContent = '';
+        if (text) { box.appendChild(document.createTextNode(text)); }
+        if (permission && permission.edit) {
+            var p = document.createElement('p');
+            p.textContent = permission.message;
+            var row = document.createElement('div');
+            row.className = 'acf-row';
+            row.appendChild(link(permission.edit, i18n.edit_token, true));
+            row.appendChild(link(permission.create, i18n.create_token, false));
+            if (body.hasAttribute('data-acf-manage')) {
+                var again = document.createElement('button');
+                again.type = 'button';
+                again.className = 'acf-btn';
+                again.textContent = i18n.check_now;
+                again.addEventListener('click', function () { post('token/check', {}); });
+                row.appendChild(again);
+            }
+            var how = document.createElement('p');
+            how.className = 'acf-muted';
+            how.textContent = i18n.edit_how;
+            box.appendChild(p);
+            box.appendChild(row);
+            box.appendChild(how);
+            kind = 'error';
+        }
+        markRows(box);
         box.className = 'acf-notice acf-message ' + (kind === 'error' ? 'acf-error' : 'acf-ok');
         box.hidden = false;
     }
 
+    // "Zone → Cache Purge → Edit": Cloudflare's token form finds a row by its group name (the middle part) and
+    // the level is a checkbox there, so the group becomes a button that copies it for that search box.
+    var ROW = /\b(Zone|Account|User)(\s*(?:→|->)\s*)([A-Z][A-Za-z0-9 .&\/-]{0,40}?)(\s*(?:→|->)\s*)(Read|Edit|Purge|Write)\b/g;
+    var COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>';
+
+    function markRows(root) {
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode: function (node) {
+                var parent = node.parentNode;
+                if (!parent || parent.closest('script, style, textarea, select, option, button, code, pre, .acf-perm-name')) { return NodeFilter.FILTER_REJECT; }
+                ROW.lastIndex = 0;
+                return ROW.test(node.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+        });
+        var nodes = [];
+        while (walker.nextNode()) { nodes.push(walker.currentNode); }
+        nodes.forEach(function (node) {
+            var text = node.nodeValue, last = 0, out = document.createDocumentFragment(), m;
+            ROW.lastIndex = 0;
+            while ((m = ROW.exec(text)) !== null) {
+                out.appendChild(document.createTextNode(text.slice(last, m.index) + m[1] + m[2]));
+                out.appendChild(copyButton(m[3], m[1]));
+                out.appendChild(document.createTextNode(m[4] + m[5]));
+                // An Account/User row is not among the Zone permissions of the form: say where it is.
+                if (m[1] !== 'Zone') {
+                    var where = document.createElement('span');
+                    where.className = 'acf-muted acf-perm-scope';
+                    where.textContent = ' ' + (m[1] === 'Account' ? i18n.scope_account : i18n.scope_user);
+                    out.appendChild(where);
+                }
+                last = ROW.lastIndex;
+            }
+            out.appendChild(document.createTextNode(text.slice(last)));
+            node.parentNode.replaceChild(out, node);
+        });
+    }
+
+    function copyButton(group, scope) {
+        var hint = i18n.copy_group + (scope === 'Account' ? ' ' + i18n.scope_account : scope === 'User' ? ' ' + i18n.scope_user : '');
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'acf-perm-name';
+        button.setAttribute('data-acf-copy', group);
+        button.title = hint;
+        button.textContent = group;
+        button.insertAdjacentHTML('beforeend', COPY_ICON);
+        button.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            copyText(group, function () {
+                button.classList.add('acf-copied');
+                button.title = i18n.copied;
+                setTimeout(function () { button.classList.remove('acf-copied'); button.title = hint; }, 1500);
+            });
+        });
+        return button;
+    }
+
+    // The manager may run on plain http, where navigator.clipboard is missing: fall back to a hidden textarea.
+    function copyText(text, done) {
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(text).then(done, function () { copyFallback(text, done); });
+            return;
+        }
+        copyFallback(text, done);
+    }
+
+    function copyFallback(text, done) {
+        var area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        try { if (document.execCommand('copy')) { done(); } } catch (e) {}
+        document.body.removeChild(area);
+    }
+
+    markRows(document.querySelector('.acf') || body);
+
+    function flash(text, permission) {
+        try { sessionStorage.setItem(FLASH, JSON.stringify({ text: text, permission: permission || null })); } catch (e) {}
+    }
+
     try {
-        var flash = sessionStorage.getItem(FLASH);
-        if (flash) { sessionStorage.removeItem(FLASH); show(flash, 'ok'); }
+        var stored = sessionStorage.getItem(FLASH);
+        if (stored) {
+            sessionStorage.removeItem(FLASH);
+            var parsed = null;
+            try { parsed = JSON.parse(stored); } catch (e) {}
+            if (parsed && typeof parsed === 'object') { show(parsed.text, 'ok', parsed.permission); } else { show(stored, 'ok'); }
+        }
     } catch (e) {}
+
+    // Back from Cloudflare (the token was edited in another tab): check the token again by itself.
+    // Editing keeps the token's value, so nothing has to be pasted.
+    function away() {
+        if (body.hasAttribute('data-acf-manage')) {
+            try { sessionStorage.setItem(AWAY, '1'); } catch (e) {}
+        }
+    }
+
+    function back() {
+        var flag = null;
+        try { flag = sessionStorage.getItem(AWAY); } catch (e) {}
+        if (flag !== '1' || document.visibilityState === 'hidden') { return; }
+        try { sessionStorage.removeItem(AWAY); } catch (e) {}
+        show(i18n.rechecking, 'ok');
+        post('token/check', {}, function () { flash(i18n.rechecked); location.reload(); });
+    }
+
+    document.querySelectorAll('[data-acf-cloudflare]').forEach(function (a) { a.addEventListener('click', away); });
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
 
     function post(path, data, done) {
         var form = new URLSearchParams();
@@ -1191,7 +1446,7 @@
                     return;
                 }
                 var errors = json.errors ? Object.keys(json.errors).map(function (k) { return json.errors[k]; }).join(' ') : '';
-                show(errors || json.message || i18n.failed, 'error');
+                show(errors || json.message || i18n.failed, 'error', json.permission);
                 return;
             }
             var message = i18n.done;
@@ -1200,7 +1455,10 @@
             if (json.fix && json.fix.status === 'read_only') { message = i18n.fix_read_only; }
             if (json.fix && (json.fix.status === 'failed' || json.fix.status === 'unavailable')) { message = (json.fix.error || i18n.fix_failed); }
             if (json.toggle && json.toggle.status !== 'set') { message = json.toggle.error || i18n.failed; }
-            try { sessionStorage.setItem(FLASH, message); } catch (e) {}
+            if (json.detect && json.detect.message) { message = json.detect.message; }
+            // A refusal says itself what happened: no "Done." in front of it.
+            if (json.permission && message === i18n.done) { message = ''; }
+            flash(message, json.permission);
             if (done) { done(json); } else { location.reload(); }
         }).catch(function () { show(i18n.network, 'error'); });
     }
@@ -1210,6 +1468,13 @@
         new FormData(form).forEach(function (value, key) { data[key] = value; });
         return data;
     }
+
+    document.querySelectorAll('[data-acf-open]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            openTab(document.querySelector('[data-acf-tab="' + button.getAttribute('data-acf-open') + '"]'));
+            document.querySelector('[data-acf-permissions]').scrollIntoView();
+        });
+    });
 
     function openTab(tab) {
         var name = tab.getAttribute('data-acf-tab');
@@ -1232,7 +1497,8 @@
             event.preventDefault();
             var ask = form.getAttribute('data-acf-confirm');
             if (ask && !window.confirm(ask)) { return; }
-            post(form.getAttribute('data-acf-form'), formData(form));
+            var then = form.getAttribute('data-acf-then');
+            post(form.getAttribute('data-acf-form'), formData(form), then ? function () { post(then, {}); } : undefined);
         });
     });
 

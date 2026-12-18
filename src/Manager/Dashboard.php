@@ -6,6 +6,7 @@ use Elcreator\aCloudflare\Analytics\GraphQl;
 use Elcreator\aCloudflare\Analytics\PathGroups;
 use Elcreator\aCloudflare\Analytics\WebAnalytics;
 use Elcreator\aCloudflare\Api\TokenCheck;
+use Elcreator\aCloudflare\Api\TokenPermissions;
 use Elcreator\aCloudflare\Doctor\OriginCheck;
 use Elcreator\aCloudflare\Doctor\ZoneDoctor;
 use Elcreator\aCloudflare\Edge\IpActions;
@@ -48,8 +49,7 @@ final class Dashboard
         return [
             'token' => self::token($tokens),
             'check' => self::check((new TokenCheck($tokens, $zones))->cached()),
-            'permissions' => TokenCheck::PERMISSIONS,
-            'features' => TokenCheck::FEATURES,
+            'setup' => self::setup($tokens, $zones),
             'server_addr' => (string) ($_SERVER['SERVER_ADDR'] ?? ''),
             'zones' => [
                 'file' => $zones->file(),
@@ -67,6 +67,33 @@ final class Dashboard
             'turnstile' => self::turnstile(new TurnstileKeys()),
             'security' => self::security($zones, Actions::may(Actions::MANAGE), $tokens),
             'redirects' => self::redirects(new RedirectSync(null, $zones, null, $tokens), Actions::may(Actions::MANAGE)),
+        ];
+    }
+
+    /**
+     * What is still missing to talk to Cloudflare, and what each token permission gives.
+     *
+     * @return array{token: bool, zone: bool, permissions: list<array<string, mixed>>, links: array{minimal: string, full: string}}
+     */
+    public static function setup(TokenStore $tokens, ZoneMap $zones): array
+    {
+        $permissions = TokenPermissions::table((new TokenCheck($tokens, $zones))->cached());
+
+        return [
+            'token' => $tokens->has() || Config::fakeApi(),
+            'zone' => $zones->zoneIds() !== [],
+            // Sites no zone serves while others have one (another domain of a multisite).
+            'unzoned' => array_values(array_map(
+                static fn ($entry) => $entry['hosts'][0] ?? $entry['key'],
+                array_filter($zones->entries(), static fn ($entry) => $entry['zone_id'] === '')
+            )),
+            'permissions' => $permissions,
+            'missing' => TokenPermissions::missing($permissions),
+            'edit' => TokenPermissions::TOKENS,
+            'links' => [
+                'minimal' => TokenPermissions::link(TokenPermissions::MINIMAL),
+                'full' => TokenPermissions::link(TokenPermissions::FULL),
+            ],
         ];
     }
 

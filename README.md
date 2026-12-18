@@ -46,8 +46,8 @@ This creates the tables `acf_purge_jobs`, `acf_ip_actions`, `acf_state`, `acf_re
 
 In the **Cloudflare** module:
 
-1. **Overview -> Connection**: give a scoped API token and check it ([token permissions](docs/configuration.md#api-token-and-permissions)).
-2. **Overview -> Zones**: map each site to its zone id.
+1. **Overview**: create an API token with one of the buttons, paste it and save ([token permissions](docs/configuration.md#api-token-and-permissions)).
+2. **Overview -> Zones**: the zone ids are filled in from your account; check them.
 3. **Cache rules**: preview and apply the HTML cache rule.
 4. **Doctor**: run it and apply the fixes you agree with.
 5. Behind Cloudflare without server-level `real_ip`: turn on the real visitor IP ([details](docs/real-ip.md)).

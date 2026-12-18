@@ -18,6 +18,7 @@ Route::post('/layout/dismiss', [ApiController::class, 'dismissLayout'])->name('a
 Route::post('/token', [ApiController::class, 'saveToken'])->name('aCloudflare.token');
 Route::post('/token/check', [ApiController::class, 'checkToken'])->name('aCloudflare.token_check');
 Route::post('/zones', [ApiController::class, 'saveZones'])->name('aCloudflare.zones');
+Route::post('/zones/detect', [ApiController::class, 'detectZones'])->name('aCloudflare.zones_detect');
 Route::post('/realip', [ApiController::class, 'realIp'])->name('aCloudflare.realip');
 Route::post('/rules/apply', [ApiController::class, 'applyRules'])->name('aCloudflare.rules_apply');
 Route::post('/rules/remove', [ApiController::class, 'removeRules'])->name('aCloudflare.rules_remove');

@@ -28,6 +28,14 @@ final class Client
 
     private Guzzle $http;
 
+    /**
+     * Paths Cloudflare refused for lack of a permission (or a bad token) since the last
+     * {@see refusals()} reset: the manager turns them into "add this row to the token".
+     *
+     * @var list<string>
+     */
+    private static array $refused = [];
+
     public function __construct(
         #[\SensitiveParameter] private string $token,
         ?callable $handler = null,
@@ -68,7 +76,7 @@ final class Client
     public static function handler(): ?callable
     {
         if (Config::fakeApi()) {
-            return new FakeCloudflare();
+            return new FakeCloudflare(Config::fakePermissions());
         }
 
         try {
@@ -233,8 +241,28 @@ final class Client
         return is_array($body['data'] ?? null) ? $body['data'] : [];
     }
 
+    /**
+     * The refused paths, then forgotten.
+     *
+     * @return list<string>
+     */
+    public static function refusals(): array
+    {
+        $refused = self::$refused;
+        self::$refused = [];
+
+        return $refused;
+    }
+
     private function fail(ApiException $e, bool $log): never
     {
+        // GraphQL refuses datasets a plan lacks the same way: GraphQl decides what is a missing permission.
+        // A bad token (401, 1000 invalid, 6003/6111 malformed) lacks no permission: the token check says so.
+        if ($e->isAuthError() && $e->path !== 'graphql' && $e->httpStatus !== 401
+            && !in_array($e->getCode(), [1000, 6003, 6111], true) && count(self::$refused) < 20) {
+            self::$refused[] = $e->path;
+        }
+
         if ($log) {
             self::log($e);
         }

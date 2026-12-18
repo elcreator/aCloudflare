@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Zones;
 
+use Elcreator\aCloudflare\Purge\UrlBuilder;
 use Elcreator\aCloudflare\Support\Config;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
@@ -261,10 +262,73 @@ final class ZoneMap
 
             $sites = self::fromMultisiteRows(DB::table('s_multisites')->get(['key', 'domain', 'active']));
 
-            return $sites !== [] ? $sites : null;
+            return $sites !== [] ? self::defaultHost($sites) : null;
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Document roots of the sMultisite sites: `resource` (the top document of a site; 0 = the
+     * default site, whose pages sit at the top level) => its host. Null without sMultisite.
+     *
+     * @return array<int, string>|null
+     */
+    public static function multisiteRoots(string $class = self::SMULTISITE): ?array
+    {
+        $sites = self::multisiteSites($class);
+
+        if ($sites === null) {
+            return null;
+        }
+
+        $hosts = array_column(array_map(static fn ($site) => ['key' => $site['key'], 'host' => $site['hosts'][0] ?? ''], $sites), 'host', 'key');
+        $roots = [];
+
+        try {
+            foreach (DB::table('s_multisites')->get(['key', 'resource', 'active']) as $row) {
+                $row = (array) $row;
+                $host = $hosts[trim((string) ($row['key'] ?? ''))] ?? '';
+
+                if ($host !== '') {
+                    $roots[(int) ($row['resource'] ?? 0)] = $host;
+                }
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $roots;
+    }
+
+    /**
+     * The `default` row's domain is the host the migration ran under, possibly localhost: then
+     * the site's own host list says better.
+     *
+     * @param list<array{key: string, hosts: list<string>}> $sites
+     * @return list<array{key: string, hosts: list<string>}>
+     */
+    private static function defaultHost(array $sites): array
+    {
+        foreach ($sites as $i => $site) {
+            $host = $site['hosts'][0] ?? '';
+
+            if ($site['key'] !== 'default' || ($host !== '' && !UrlBuilder::isLocal($host))) {
+                continue;
+            }
+
+            $hostnames = defined('EVO_SITE_HOSTNAMES') ? (string) constant('EVO_SITE_HOSTNAMES') : '';
+            $candidates = [...array_column(self::fromHostnames($hostnames), 'key'), self::host(Config::purgeSiteUrl()), self::host(self::siteUrlSetting())];
+
+            foreach ($candidates as $candidate) {
+                if ($candidate !== '' && !UrlBuilder::isLocal($candidate)) {
+                    $sites[$i]['hosts'] = [$candidate];
+                    break;
+                }
+            }
+        }
+
+        return $sites;
     }
 
     private static function siteUrlSetting(): string

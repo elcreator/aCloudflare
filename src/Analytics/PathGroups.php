@@ -72,7 +72,8 @@ final class PathGroups
 
         foreach ($ids as $id) {
             try {
-                $url = (string) evo()->makeUrl((int) $id, '', '', 'full');
+                // Not 'full': under sMultisite that doubles the origin ({@see \Elcreator\aCloudflare\Purge\UrlBuilder::forDocument()}).
+                $url = (string) evo()->makeUrl((int) $id);
             } catch (\Throwable) {
                 continue;
             }

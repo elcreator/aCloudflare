@@ -11,7 +11,7 @@ use Illuminate\Console\Command;
 /**
  * `cloudflare:doctor`: read the zone settings and compare them with the recommendations, check
  * the origin and scan templates. Reports only; a setting changes only with `--fix=<key>` and
- * `--zone=<id>`. Running it also records the site URL console workers build purges with, which
+ * `--zone=<id>` (plus `--value=` for another allowed value than the recommendation). Running it also records the site URL console workers build purges with, which
  * the manager page cannot see from a web request.
  */
 class DoctorCommand extends Command
@@ -21,6 +21,7 @@ class DoctorCommand extends Command
     protected $signature = 'cloudflare:doctor
         {--zone= : Only this zone id (required with --fix)}
         {--fix= : Set the recommended value of this setting (e.g. always_use_https)}
+        {--value= : With --fix: set this allowed value instead (e.g. --fix=browser_cache_ttl --value=14400)}
         {--network : Also fetch the site through Cloudflare and look up the www name}
         {--scan : Also list documents that must not be cached at the edge}';
 
@@ -94,10 +95,12 @@ class DoctorCommand extends Command
                 $doctor->run($zone);
             }
 
-            $result = $doctor->fix($zone, $key);
+            $value = is_string($this->option('value')) && trim((string) $this->option('value')) !== '' ? (string) $this->option('value') : null;
+            $result = $doctor->fix($zone, $key, $value);
         } catch (\InvalidArgumentException $e) {
             $this->error(match ($e->getMessage()) {
                 'zone' => Lang::get('doctor_invalid_zone'),
+                'value' => Lang::get('doctor_invalid_value') . ' ' . implode(', ', array_map('strval', ZoneDoctor::OPTIONS[$key] ?? [])),
                 'unchecked' => Lang::get('doctor_invalid_unchecked'),
                 default => Lang::get('doctor_invalid_key'),
             });

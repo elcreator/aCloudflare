@@ -73,8 +73,11 @@ class RedirectSync
     {
         $zoneHosts = (new RuleSync(null, $this->zones(), null, null, $this->tokens))->zoneHosts();
         $sites = [];
+        $known = [];
 
         foreach ($this->zones()->entries() as $entry) {
+            $known[$entry['key']] = true;
+
             if ($entry['zone_id'] !== '') {
                 $sites[$entry['key']] = ['zone' => $entry['zone_id'], 'hosts' => RuleSync::withWww($entry['hosts'])];
             }
@@ -87,7 +90,7 @@ class RedirectSync
         $seen = [];
 
         foreach ($collected['items'] as $item) {
-            $scopes = $this->scopes($item, $sites, $zoneHosts);
+            $scopes = $this->scopes($item, $sites, $zoneHosts, $known);
 
             if ($scopes === []) {
                 $skipped[] = ['source' => $item['source'], 'key' => $item['key'], 'value' => $item['path'], 'reason' => 'no_zone'];
@@ -359,12 +362,14 @@ class RedirectSync
      *
      * @param array<string, array{zone: string, hosts: list<string>}> $sites
      * @param array<string, list<string>> $zoneHosts
+     * @param array<string, true> $known every site key, zone or not
      * @return list<array{zone: string, hosts: list<string>}>
      */
-    private function scopes(array $item, array $sites, array $zoneHosts): array
+    private function scopes(array $item, array $sites, array $zoneHosts, array $known = []): array
     {
-        if ($item['site'] !== '' && isset($sites[$item['site']])) {
-            return $sites[$item['site']]['hosts'] !== [] ? [$sites[$item['site']]] : [];
+        // A known site without a zone gets nothing: falling through would publish its redirect on every other site.
+        if ($item['site'] !== '' && (isset($sites[$item['site']]) || isset($known[$item['site']]))) {
+            return isset($sites[$item['site']]) && $sites[$item['site']]['hosts'] !== [] ? [$sites[$item['site']]] : [];
         }
 
         if ($item['host'] !== '') {

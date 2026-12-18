@@ -118,7 +118,7 @@ it('fixes a flagged setting with the table value on a click', function (string $
 
     $doctor->run();
     $before = collect(ZoneDoctor::report())->first()['items'];
-    $result = (new ApiController())->fixSetting(acfDoctorPost('doctor/fix', ['zone' => ACF_EZ1, 'key' => $key, 'value' => 'evil']));
+    $result = (new ApiController())->fixSetting(acfDoctorPost('doctor/fix', ['zone' => ACF_EZ1, 'key' => $key]));
     $after = collect(collect(ZoneDoctor::report())->first()['items'])->firstWhere('key', $key);
     $patch = end($history);
 
@@ -283,6 +283,123 @@ it('reports and fixes from the command, fixing only with --fix and --zone', func
         ->and($fixCode)->toBe(0)
         ->and($fixOut->fetch())->toContain('http3: fixed')
         ->and(State::get(OriginCheck::CLI_STATE))->toHaveKey('url');
+});
+
+// ---------------------------------------------------------------- another allowed value
+
+it('sets another allowed value after a fix, and offers the recommendation back', function () {
+    $doctor = acfDoctor([...acfDoctorReads(['browser_cache_ttl' => 0]), acfCfOk(['id' => 'browser_cache_ttl', 'value' => 14400, 'editable' => true])], $history);
+    $doctor->run();
+    $before = collect(ZoneDoctor::report()[0]['items'])->firstWhere('key', 'browser_cache_ttl');
+
+    $result = (new ApiController())->fixSetting(acfDoctorPost('doctor/fix', ['zone' => ACF_EZ1, 'key' => 'browser_cache_ttl', 'value' => '14400']));
+    $after = collect(ZoneDoctor::report()[0]['items'])->firstWhere('key', 'browser_cache_ttl');
+
+    expect($before['status'])->toBe('ok')
+        ->and($before['fixable'])->toBeFalse()
+        ->and($before['options'])->toHaveKey(14400)
+        ->and($before['options'][0])->toBe('Respect existing headers')
+        ->and($before['value_label'])->toBe('Respect existing headers')
+        ->and($result->getStatusCode())->toBe(200)
+        ->and(acfDoctorJson($result)['fix']['status'])->toBe('fixed')
+        ->and(acfBodyOf(end($history)))->toBe(['value' => 14400])
+        ->and($after['value_label'])->toBe('4 h')
+        ->and($after['fixable'])->toBeTrue()
+        ->and($after['fix_label'])->toBe('Respect existing headers');
+});
+
+it('switches an on/off setting back off and sends nothing for the current value', function () {
+    $doctor = acfDoctor([...acfDoctorReads(['http3' => 'on']), acfCfOk(['id' => 'http3', 'value' => 'off', 'editable' => true])], $history);
+    $doctor->run();
+    $reads = count($history);
+
+    $same = $doctor->fix(ACF_EZ1, 'http3', 'on');
+    $off = $doctor->fix(ACF_EZ1, 'http3', 'off');
+
+    expect($same['status'])->toBe('unchanged')
+        ->and($off['status'])->toBe('fixed')
+        ->and($off['item']['value'])->toBe('off')
+        ->and(count($history))->toBe($reads + 1)
+        ->and(acfBodyOf(end($history)))->toBe(['value' => 'off']);
+});
+
+it('refuses a value outside the allowed list before any request', function (string $key, mixed $value) {
+    $doctor = acfDoctor(acfDoctorReads(), $history);
+    $doctor->run();
+    $sent = count($history);
+
+    $response = (new ApiController())->fixSetting(acfDoctorPost('doctor/fix', ['zone' => ACF_EZ1, 'key' => $key, 'value' => $value]));
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(acfDoctorJson($response)['errors']['value'])->toBe('That value is not one this setting accepts.')
+        ->and(count($history))->toBe($sent);
+})->with([
+    ['browser_cache_ttl', '999'],
+    ['browser_cache_ttl', '-1'],
+    ['ssl', 'evil'],
+    ['http3', 'settings/../../dns_records'],
+    ['min_tls_version', '1.4'],
+]);
+
+it('offers the value list only to someone who may change the setting', function () {
+    $doctor = acfDoctor([...acfDoctorReads(['browser_cache_ttl' => 0]), acfCfError(403, 10000, 'Authentication error')]);
+    $doctor->run();
+
+    $manager = collect(ZoneDoctor::report(true)[0]['items'])->firstWhere('key', 'browser_cache_ttl');
+    $viewer = collect(ZoneDoctor::report(false)[0]['items'])->firstWhere('key', 'browser_cache_ttl');
+    $doctor->fix(ACF_EZ1, 'always_use_https');
+    $readOnly = collect(ZoneDoctor::report(true)[0]['items'])->firstWhere('key', 'browser_cache_ttl');
+
+    expect($manager['options'])->toHaveCount(count(ZoneDoctor::OPTIONS['browser_cache_ttl']))
+        ->and($viewer['options'])->toBe([])
+        ->and($readOnly['options'])->toBe([]);
+});
+
+it('labels Browser Cache TTL values in time units', function () {
+    expect(ZoneDoctor::label('browser_cache_ttl', 0))->toBe('Respect existing headers')
+        ->and(ZoneDoctor::label('browser_cache_ttl', 30))->toBe('30 s')
+        ->and(ZoneDoctor::label('browser_cache_ttl', 1800))->toBe('30 min')
+        ->and(ZoneDoctor::label('browser_cache_ttl', 14400))->toBe('4 h')
+        ->and(ZoneDoctor::label('browser_cache_ttl', 31536000))->toBe('365 d')
+        ->and(ZoneDoctor::label('min_tls_version', '1.2'))->toBe('1.2')
+        ->and(ZoneDoctor::label('ssl', null))->toBe('-')
+        ->and(ZoneDoctor::option('browser_cache_ttl', '7200'))->toBe(7200)
+        ->and(ZoneDoctor::option('browser_cache_ttl', ['7200']))->toBeNull();
+});
+
+it('shows a value selector on the Doctor tab for managers, also for a setting that is OK', function () {
+    acfDoctor(acfDoctorReads(['browser_cache_ttl' => 0]))->run();
+    acfViews($this->app);
+    $page = static fn () => (string) (new PageController())->index(Request::create('https://site.test/manager/modules/abc/'));
+
+    $manager = $page();
+    AcfTestCore::$permissions = ['acloudflare'];
+    $viewer = $page();
+
+    expect($manager)->toContain('data-acf-doctor-set="browser_cache_ttl"')
+        ->and($manager)->toMatch('/<option value="0"\s+selected>Respect existing headers<\/option>/')
+        ->and($manager)->toContain('<option value="14400" >4 h</option>')
+        ->and($manager)->toContain('data-acf-doctor-set="ssl" data-acf-confirm=')
+        ->and($viewer)->not->toContain('data-acf-doctor-set=');
+});
+
+it('sets an allowed value from the command with --value', function () {
+    acfDoctor([...acfDoctorReads(), acfCfOk(['id' => 'browser_cache_ttl', 'value' => 7200])], $history);
+    $this->app->console = true;
+
+    $set = new DoctorCommand();
+    $set->setLaravel($this->app);
+    $code = $set->run(new ArrayInput(['--fix' => 'browser_cache_ttl', '--zone' => ACF_EZ1, '--value' => '7200']), $out = new BufferedOutput());
+
+    $bad = new DoctorCommand();
+    $bad->setLaravel($this->app);
+    $badCode = $bad->run(new ArrayInput(['--fix' => 'browser_cache_ttl', '--zone' => ACF_EZ1, '--value' => '5']), $badOut = new BufferedOutput());
+
+    expect($code)->toBe(0)
+        ->and($out->fetch())->toContain('browser_cache_ttl: fixed')
+        ->and(acfBodyOf(end($history)))->toBe(['value' => 7200])
+        ->and($badCode)->toBe(1)
+        ->and($badOut->fetch())->toContain('not one this setting accepts')->toContain('7200');
 });
 
 // ---------------------------------------------------------------- template scan

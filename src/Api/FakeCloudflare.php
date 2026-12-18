@@ -21,7 +21,7 @@ final class FakeCloudflare
 
     public const ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
 
-    public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics', 'single_redirect'];
+    public const ALL_PERMISSIONS = ['zone_read', 'cache_purge', 'cache_rules', 'zone_settings', 'waf', 'firewall_services', 'analytics', 'single_redirect', 'bot_management'];
 
     /** Rule phases kept in {@see $phaseRulesets}, with the permission each needs. */
     private const PHASES = ['http_request_firewall_custom' => 'waf', 'http_ratelimit' => 'waf', 'http_request_dynamic_redirect' => 'single_redirect', 'http_response_cache_settings' => 'cache_rules'];
@@ -157,7 +157,7 @@ final class FakeCloudflare
             isset($this->cacheRulesets[$zone]) && str_starts_with($rest, 'rulesets/' . $this->cacheRulesets[$zone]['id'] . '/rules')
                 => $this->allows('cache_rules') ? $this->cacheRules($zone, $method, $rest, $body) : self::denied(),
             ($phase = $this->wafPhase($zone, $rest)) !== null => $this->allows(self::PHASES[$phase]) ? $this->wafRules($phase, $zone, $method, $rest, $body) : self::denied(),
-            $rest === 'bot_management' => $this->allows('zone_settings') ? $this->bots($zone, $method, $body) : self::denied(),
+            $rest === 'bot_management' => $this->allows('bot_management') ? $this->bots($zone, $method, $body) : self::denied(),
             $rest === 'settings' || str_starts_with($rest, 'settings/'), $rest === 'cache/tiered_cache_smart_topology_enable'
                 => $this->settings($zone, $method, $rest, $body),
             str_starts_with($rest, 'firewall/access_rules') => $this->allows('firewall_services') ? $this->accessRules($zone, $method, $rest, $body) : self::denied(),

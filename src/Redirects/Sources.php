@@ -68,8 +68,10 @@ final class Sources
 
         if (Config::redirectsWeblinks()) {
             foreach ($this->weblinks() as $row) {
-                // Host-less: the console builds document URLs on localhost, so their host cannot pick a site.
-                $this->add($items, $skipped, 'weblink', 'doc:' . $row['id'], self::pathOnly($row['url']), $row['target'], Config::redirectsWeblinkStatus(), '', '');
+                // The host comes from the sMultisite site the weblink belongs to (read from the tree,
+                // the same in console and manager), never from its URL: the console builds those on
+                // localhost. Without sMultisite a weblink is host-less.
+                $this->add($items, $skipped, 'weblink', 'doc:' . $row['id'], self::pathOnly($row['url']), $row['target'], Config::redirectsWeblinkStatus(), '', $row['host']);
             }
         }
 
@@ -306,7 +308,9 @@ final class Sources
      * Published weblink documents (`type = reference`): their own URL and where they point. The
      * core redirects them with a 302 on every visit; the edge can answer that alone.
      *
-     * @return list<array{id: int, url: string, target: string}>
+     * The root of an sMultisite site is a weblink to its domain too: it is the site, not a redirect.
+     *
+     * @return list<array{id: int, url: string, target: string, host: string}>
      */
     private function weblinks(): array
     {
@@ -322,13 +326,18 @@ final class Sources
         }
 
         $list = [];
+        $roots = $this->urls()->multisiteRoots();
 
         foreach ($rows as $row) {
+            if (isset($roots[(int) $row->id])) {
+                continue;
+            }
+
             $url = $this->urls()->forDocument((int) $row->id);
             $content = trim((string) $row->content);
 
             if ($url !== null && $content !== '') {
-                $list[] = ['id' => (int) $row->id, 'url' => $url, 'target' => $content];
+                $list[] = ['id' => (int) $row->id, 'url' => $url, 'target' => $content, 'host' => (string) $this->urls()->siteHost((int) $row->id)];
             }
         }
 

@@ -209,31 +209,38 @@ class Toggles
         $snapshot = ['checked_at' => date(DATE_ATOM), 'error' => null, 'items' => [], 'bots' => [], 'security_level' => null];
         $errors = [];
 
+        // A read refused for lack of a permission: the switch cannot be set either (the page asks for the row).
         foreach (['hotlink_protection', 'email_obfuscation', 'security_level'] as $setting) {
+            $refused = false;
+
             try {
                 $answer = $this->client()->get('zones/' . $zone . '/settings/' . $setting, [], false)->result;
                 $value = is_array($answer) ? ($answer['value'] ?? null) : null;
             } catch (ApiException $e) {
                 $errors[$e->getMessage()] = true;
                 $value = null;
+                $refused = $e->isAuthError();
             }
 
             if ($setting === 'security_level') {
                 $snapshot['security_level'] = $value !== null ? (string) $value : null;
             } else {
-                $snapshot['items'][$setting] = ['on' => self::isOn($setting, $value), 'read_only' => false];
+                $snapshot['items'][$setting] = ['on' => self::isOn($setting, $value), 'read_only' => $refused];
             }
         }
+
+        $botsRefused = false;
 
         try {
             $snapshot['bots'] = $this->bots($zone);
         } catch (ApiException $e) {
             $errors[$e->getMessage()] = true;
+            $botsRefused = $e->isAuthError();
         }
 
         foreach (['bot_fight_mode', 'ai_bots'] as $key) {
             $field = self::TOGGLES[$key]['field'];
-            $snapshot['items'][$key] = ['on' => self::isOn($key, $snapshot['bots'][$field] ?? null), 'read_only' => false];
+            $snapshot['items'][$key] = ['on' => $botsRefused ? null : self::isOn($key, $snapshot['bots'][$field] ?? null), 'read_only' => $botsRefused];
         }
 
         $snapshot['error'] = $errors !== [] ? implode(' ', array_keys($errors)) : null;

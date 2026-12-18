@@ -460,6 +460,17 @@ it('turns a switch on, keeping the other bot fields, and goes read-only on an au
         ->and($bad?->errors)->toHaveKey('key');
 });
 
+it('reads a switch the token may not see as read-only, so the page asks for the permission', function () {
+    $toggles = new Toggles(new Client('tok-sec', new \Elcreator\aCloudflare\Api\FakeCloudflare(['zone_read', 'zone_settings'], [ACF_EZ1 => 'example.com'])), acfEdgeZones([ACF_EZ1]), acfEdgeTokens());
+
+    $toggles->read();
+    $items = Toggles::state()[ACF_EZ1]['items'];
+
+    expect($items['bot_fight_mode'])->toBe(['on' => null, 'read_only' => true])
+        ->and($items['ai_bots'])->toBe(['on' => null, 'read_only' => true])
+        ->and($items['hotlink_protection']['read_only'])->toBeFalse();
+});
+
 // ---------------------------------------------------------------- IP actions from the Security tab
 
 it('applies a suggestion with its expiry, lists the active rule and lifts it', function () {

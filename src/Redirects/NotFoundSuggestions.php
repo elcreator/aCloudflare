@@ -4,6 +4,10 @@ namespace Elcreator\aCloudflare\Redirects;
 
 use Elcreator\aCloudflare\Edge\Signals;
 use Elcreator\aCloudflare\Integrations\SSeo;
+use Elcreator\aCloudflare\Purge\UrlBuilder;
+use Elcreator\aCloudflare\Rules\BypassRegistry;
+use Elcreator\aCloudflare\Rules\Languages;
+use Elcreator\aCloudflare\Rules\PathPlan;
 use Elcreator\aCloudflare\Support\Config;
 use Elcreator\aCloudflare\Support\State;
 use Illuminate\Support\Facades\DB;
@@ -16,13 +20,14 @@ use Illuminate\Support\Facades\Schema;
  *
  * 404 paths are chosen by whoever sends the request: only those that pass
  * {@see Sources::reason()} are offered, and nothing is written without a person's click.
+ * Addresses that answer 404 by design are left out: see {@see ownPaths()}.
  */
 final class NotFoundSuggestions
 {
     /** acf_state: list of dismissed paths. */
     public const DISMISSED = 'redirect_suggestions_dismissed';
 
-    public function __construct(private ?Sources $sources = null, private ?string $sseoClass = null)
+    public function __construct(private ?Sources $sources = null, private ?string $sseoClass = null, private ?BypassRegistry $registry = null)
     {
     }
 
@@ -52,6 +57,8 @@ final class NotFoundSuggestions
         }
 
         $dismissed = array_flip(self::dismissed());
+        $own = $this->ownPaths();
+        $languages = Languages::detect();
         $list = [];
 
         foreach ($report as $row) {
@@ -59,6 +66,12 @@ final class NotFoundSuggestions
 
             if ($address === null || isset($known[$address['path']]) || isset($dismissed[$address['path']])) {
                 continue;
+            }
+
+            foreach ($languages?->variants($address['path']) ?? [$address['path']] as $path) {
+                if (PathPlan::excluded($path, $own)) {
+                    continue 2;
+                }
             }
 
             $list[] = ['path' => $address['path']] + $row;
@@ -69,6 +82,43 @@ final class NotFoundSuggestions
         }
 
         return $list;
+    }
+
+    /**
+     * Paths (a trailing `*` is a prefix) where a 404 is no lost page: the installer, deleted after
+     * use, and the manager; endpoints of the installed packages, which refuse a plain GET (the
+     * aAnalytics beacon names its own on `aCloudflare.CollectBypass`); the site's error page.
+     *
+     * @return list<string>
+     */
+    private function ownPaths(): array
+    {
+        $paths = [];
+
+        try {
+            foreach (($this->registry ?? new BypassRegistry())->collect()['sources'] as $name => $entries) {
+                // A person's own exclusions are pages, and a moved page is worth a redirect.
+                if ($name !== 'user') {
+                    $paths = [...$paths, ...$entries['paths']];
+                }
+            }
+        } catch (\Throwable) {
+            $paths = BypassRegistry::core()['paths'];
+        }
+
+        try {
+            $url = (new UrlBuilder())->forDocument((int) evo()->getConfig('error_page', 0));
+            $path = $url !== null ? rtrim((string) parse_url($url, PHP_URL_PATH), '/') : '';
+
+            if ($path !== '') {
+                $paths[] = $path;
+                $paths[] = $path . '/';
+            }
+        } catch (\Throwable) {
+            // No error page known: nothing to leave out.
+        }
+
+        return $paths;
     }
 
     /**
@@ -118,7 +168,8 @@ final class NotFoundSuggestions
             $row = ['old_url' => $path, 'new_url' => $target];
             $now = date('Y-m-d H:i:s');
 
-            foreach (['type' => $status, 'site_key' => 'default', 'created_at' => $now, 'updated_at' => $now] as $column => $value) {
+            // 'all': the report gives a path, not the site; sSeo matches only `all` without sMultisite.
+            foreach (['type' => $status, 'site_key' => 'all', 'created_at' => $now, 'updated_at' => $now] as $column => $value) {
                 if (isset($columns[$column])) {
                     $row[$column] = $value;
                 }

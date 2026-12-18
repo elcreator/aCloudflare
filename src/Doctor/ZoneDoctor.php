@@ -15,7 +15,8 @@ use InvalidArgumentException;
  * Compares each mapped zone's settings with the recommendations and fixes one on request.
  *
  * `run()` only reads (GET); nothing is changed without an explicit `fix()` (a click or a CLI
- * flag). The fix value always comes from {@see RECOMMENDATIONS}, never from the request.
+ * flag). A click sets the recommended value; a person may also pick another one, but only one of
+ * {@see OPTIONS}, so a request can never send an arbitrary value to Cloudflare.
  *
  * Whether the token may edit settings cannot be read up front (the token check probes with a
  * GET, which proves Read only, and Cloudflare has no endpoint listing a token's own policies), so
@@ -52,6 +53,28 @@ class ZoneDoctor
         // 0 = "Respect existing headers".
         'browser_cache_ttl' => ['path' => 'settings/browser_cache_ttl', 'ok' => [0], 'fix' => 0],
         'rocket_loader' => ['path' => 'settings/rocket_loader', 'ok' => ['off'], 'fix' => 'off'],
+    ];
+
+    /**
+     * Values a person may choose for each setting (the recommendation stays one of them), so a
+     * setting can be changed back or to another value after a fix. Browser Cache TTL lists the
+     * values Cloudflare's API accepts (seconds, 0 = "Respect existing headers"); a plan that
+     * refuses one answers with an error shown as is. Lists UNVERIFIED against a live zone.
+     */
+    public const OPTIONS = [
+        'ssl' => ['off', 'flexible', 'full', 'strict'],
+        'always_use_https' => ['on', 'off'],
+        'min_tls_version' => ['1.0', '1.1', '1.2', '1.3'],
+        'tls_1_3' => ['on', 'off', 'zrt'],
+        'http3' => ['on', 'off'],
+        '0rtt' => ['on', 'off'],
+        'early_hints' => ['on', 'off'],
+        'brotli' => ['on', 'off'],
+        'tiered_cache' => ['on', 'off'],
+        'always_online' => ['on', 'off'],
+        'browser_cache_ttl' => [0, 30, 60, 120, 300, 1200, 1800, 3600, 7200, 10800, 14400, 18000, 28800, 43200, 57600, 72000,
+            86400, 172800, 259200, 345600, 432000, 691200, 1382400, 2073600, 2678400, 5356800, 16070400, 31536000],
+        'rocket_loader' => ['on', 'off'],
     ];
 
     /** Title and explanation of each recommendation (literal keys, so the lang test sees them). */
@@ -116,16 +139,23 @@ class ZoneDoctor
     }
 
     /**
-     * Set one recommended value. The zone must be mapped and checked; the value is the table's.
+     * Set the recommended value, or `$value` when given (one of {@see OPTIONS}). The zone must be
+     * mapped and checked.
      *
      * @return array{zone: string, key: string, status: string, item?: array<string, mixed>, error?: string}
-     *     status: fixed | unchanged (already fine) | read_only | unavailable | failed
-     * @throws InvalidArgumentException on an unknown key/zone or a zone never checked
+     *     status: fixed | unchanged (already that value) | read_only | unavailable | failed
+     * @throws InvalidArgumentException on an unknown key/zone/value or a zone never checked
      */
-    public function fix(string $zone, string $key): array
+    public function fix(string $zone, string $key, mixed $value = null): array
     {
         if (!isset(self::RECOMMENDATIONS[$key])) {
             throw new InvalidArgumentException('key');
+        }
+
+        $chosen = $value === null ? null : self::option($key, $value);
+
+        if ($value !== null && $chosen === null) {
+            throw new InvalidArgumentException('value');
         }
 
         if (!in_array($zone, $this->zones()->zoneIds(), true)) {
@@ -146,15 +176,19 @@ class ZoneDoctor
             return $result + ['status' => 'read_only', 'item' => $item];
         }
 
-        if ($item['status'] === 'ok') {
-            return $result + ['status' => 'unchanged', 'item' => $item];
-        }
-
-        if ($item['status'] === 'unavailable' || $item['fix'] === null) {
+        if ($item['status'] === 'unavailable') {
             return $result + ['status' => 'unavailable', 'item' => $item];
         }
 
-        $sent = $item['fix'];
+        if ($chosen === null ? $item['status'] === 'ok' : (string) $item['value'] === (string) $chosen) {
+            return $result + ['status' => 'unchanged', 'item' => $item];
+        }
+
+        if ($chosen === null && $item['fix'] === null) {
+            return $result + ['status' => 'unavailable', 'item' => $item];
+        }
+
+        $sent = $chosen ?? $item['fix'];
 
         try {
             $answer = $this->client()->patch('zones/' . $zone . '/' . self::RECOMMENDATIONS[$key]['path'], ['value' => $sent])->result;
@@ -208,11 +242,18 @@ class ZoneDoctor
                     continue;
                 }
 
+                $settable = $mayManage && !$readOnly && $item['status'] !== 'unavailable';
                 $items[] = $item + [
                     'key' => $key,
                     'title' => Lang::get(self::TEXTS[$key][0]),
                     'why' => Lang::get(self::TEXTS[$key][1]),
-                    'fixable' => $mayManage && !$readOnly && $item['status'] !== 'ok' && $item['status'] !== 'unavailable' && $item['fix'] !== null,
+                    'value_label' => self::label($key, $item['value']),
+                    'fix_label' => self::label($key, $item['fix']),
+                    'fixable' => $settable && $item['status'] !== 'ok' && $item['fix'] !== null,
+                    // value => label; the page offers them only to someone who may change the setting.
+                    'options' => $settable
+                        ? array_combine(array_map('strval', self::OPTIONS[$key]), array_map(static fn ($o) => self::label($key, $o), self::OPTIONS[$key]))
+                        : [],
                 ];
             }
 
@@ -227,6 +268,44 @@ class ZoneDoctor
         }
 
         return $zones;
+    }
+
+    /** The allowed value matching `$value` (typed as Cloudflare expects it), or null. */
+    public static function option(string $key, mixed $value): mixed
+    {
+        if (!is_scalar($value)) {
+            return null;
+        }
+
+        foreach (self::OPTIONS[$key] ?? [] as $option) {
+            if ((string) $option === trim((string) $value)) {
+                return $option;
+            }
+        }
+
+        return null;
+    }
+
+    /** How a value reads on the page: Browser Cache TTL in time units, other values as Cloudflare spells them. */
+    public static function label(string $key, mixed $value): string
+    {
+        if (!is_scalar($value)) {
+            return '-';
+        }
+
+        if ($key !== 'browser_cache_ttl' || !is_numeric($value)) {
+            return (string) $value;
+        }
+
+        $seconds = (int) $value;
+
+        foreach ([[86400, 'doctor_ttl_days'], [3600, 'doctor_ttl_hours'], [60, 'doctor_ttl_minutes']] as [$unit, $text]) {
+            if ($seconds >= $unit && $seconds % $unit === 0) {
+                return Lang::get($text, ['n' => intdiv($seconds, $unit)]);
+            }
+        }
+
+        return $seconds === 0 ? Lang::get('doctor_ttl_respect') : Lang::get('doctor_ttl_seconds', ['n' => $seconds]);
     }
 
     /** @return array<string, array<string, mixed>> */

@@ -34,6 +34,7 @@ use Elcreator\aCloudflare\Support\State;
 use Elcreator\aCloudflare\Support\TokenStore;
 use Elcreator\aCloudflare\Support\TurnstileKeys;
 use Elcreator\aCloudflare\Support\WhatSiteSees;
+use Elcreator\aCloudflare\Zones\ZoneDetector;
 use Elcreator\aCloudflare\Zones\ZoneMap;
 use Illuminate\Container\Container;
 use RuntimeException;
@@ -284,6 +285,60 @@ final class Actions
         (new TokenCheck($this->tokens, $this->zones))->forget();
 
         return Dashboard::zoneEntries($this->zones);
+    }
+
+    /**
+     * Find the zones of sites that have none in the list the token can read (calls Cloudflare).
+     *
+     * @param bool $quiet along with a token check: what could not be found is no error
+     * @return array{found: array<string, string>, message: ?string} found: site key => zone name
+     * @throws ActionException
+     */
+    public function detectZones(bool $quiet = false): array
+    {
+        $this->authorize(self::MANAGE);
+
+        try {
+            $result = (self::bound(ZoneDetector::class) ?? new ZoneDetector($this->zones, $this->tokens))->run();
+        } catch (RuntimeException) {
+            if ($quiet) {
+                return ['found' => [], 'message' => Lang::get('zones_write_failed')];
+            }
+
+            throw new ActionException('store', Lang::get('zones_write_failed'), 500);
+        }
+
+        $parts = [];
+
+        if ($result['found'] !== []) {
+            (new TokenCheck($this->tokens, $this->zones))->forget();
+            $parts[] = Lang::get('zones_found', ['zones' => implode(', ', array_unique($result['found']))]);
+        }
+
+        if ($result['unmatched'] !== []) {
+            $parts[] = Lang::get('zones_unmatched', ['hosts' => implode(', ', $result['unmatched'])]);
+            $parts[] = $result['visible'] !== []
+                ? Lang::get('zones_visible', ['zones' => implode(', ', array_slice($result['visible'], 0, 10))])
+                : Lang::get('zones_none_visible');
+        }
+
+        if ($result['status'] !== 'ok') {
+            // The check that follows reports a bad token by itself.
+            $parts = $quiet ? [] : [match ($result['status']) {
+                'nothing' => Lang::get('zones_detect_nothing'),
+                'no_token' => Lang::get('zones_detect_no_token'),
+                'denied' => Lang::get('zones_detect_denied', ['error' => (string) $result['error']]),
+                default => Lang::get('zones_detect_failed', ['error' => (string) $result['error']]),
+            }];
+        }
+
+        $message = $parts !== [] ? implode(' ', $parts) : null;
+
+        if (!$quiet && $result['found'] === [] && $result['status'] !== 'nothing') {
+            throw ActionException::invalid(['zones' => (string) $message]);
+        }
+
+        return ['found' => $result['found'], 'message' => $message];
     }
 
     /**
@@ -716,13 +771,13 @@ final class Actions
     }
 
     /**
-     * Set one recommended zone setting. Only the key is taken from the caller; the value is the
-     * doctor's own.
+     * Set one zone setting: the recommended value, or `$value` when given, which must be one of
+     * `ZoneDoctor::OPTIONS` for that key (null or '' = the recommendation).
      *
      * @return array<string, mixed> the fix outcome (`status` fixed|unchanged|read_only|unavailable|failed)
      * @throws ActionException
      */
-    public function fixSetting(mixed $zone, mixed $key): array
+    public function fixSetting(mixed $zone, mixed $key, mixed $value = null): array
     {
         $this->authorize(self::MANAGE);
 
@@ -737,10 +792,11 @@ final class Actions
         }
 
         try {
-            return $this->doctorFor()->fix($zone, $key);
+            return $this->doctorFor()->fix($zone, $key, $value === '' ? null : $value);
         } catch (\InvalidArgumentException $e) {
             throw ActionException::invalid(match ($e->getMessage()) {
                 'zone' => ['zone' => Lang::get('doctor_invalid_zone')],
+                'value' => ['value' => Lang::get('doctor_invalid_value')],
                 'unchecked' => ['key' => Lang::get('doctor_invalid_unchecked')],
                 default => ['key' => Lang::get('doctor_invalid_key')],
             });

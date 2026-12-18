@@ -30,12 +30,13 @@ function acfMultisiteTable(): void
         $table->tinyInteger('active')->default(0);
         $table->string('key')->unique();
         $table->string('domain', 255);
+        $table->integer('resource')->default(0);
     });
 
     Capsule::table('s_multisites')->insert([
-        ['active' => 1, 'key' => 'default', 'domain' => 'shop.example.com'],
-        ['active' => 1, 'key' => 'kids', 'domain' => 'https://Kids.Example.org:8443/'],
-        ['active' => 0, 'key' => 'old', 'domain' => 'old.example.net'],
+        ['active' => 1, 'key' => 'default', 'domain' => 'shop.example.com', 'resource' => 0],
+        ['active' => 1, 'key' => 'kids', 'domain' => 'https://Kids.Example.org:8443/', 'resource' => 10],
+        ['active' => 0, 'key' => 'old', 'domain' => 'old.example.net', 'resource' => 20],
     ]);
 }
 
@@ -112,4 +113,42 @@ it('has an empty map when the file is missing or broken', function () {
     file_put_contents($this->file, '<?php return "nonsense";');
 
     expect((new ZoneMap($this->file, []))->zoneForHost('example.com'))->toBeNull();
+});
+
+it('knows the root document of every active sMultisite site', function () {
+    acfMultisiteTable();
+    AcfTestCore::$config['check_sMultisite'] = true;
+
+    expect(ZoneMap::multisiteRoots(AcfFakeMultisite::class))->toBe([0 => 'shop.example.com', 10 => 'kids.example.org'])
+        ->and(ZoneMap::multisiteRoots('Nope\\NoSuchClass'))->toBeNull();
+});
+
+it('takes the default site\'s host from the site when its row holds a local one', function () {
+    acfMultisiteTable();
+    AcfTestCore::$config['check_sMultisite'] = true;
+    AcfTestCore::$config['site_url'] = 'https://shop.example.com/';
+    Capsule::table('s_multisites')->where('key', 'default')->update(['domain' => 'localhost']);
+
+    expect(ZoneMap::multisiteSites(AcfFakeMultisite::class)[0])->toBe(['key' => 'default', 'hosts' => ['shop.example.com']]);
+});
+
+it('builds a document URL on the domain of the sMultisite site it belongs to', function () {
+    Capsule::table('site_content')->insert([
+        ['id' => 5, 'parent' => 0, 'alias' => 'about', 'type' => 'document', 'content' => ''],
+        ['id' => 10, 'parent' => 0, 'alias' => 'kids', 'type' => 'reference', 'content' => 'https://kids.example.org'],
+        ['id' => 11, 'parent' => 10, 'alias' => 'toys', 'type' => 'document', 'content' => ''],
+        ['id' => 12, 'parent' => 11, 'alias' => 'sale', 'type' => 'document', 'content' => ''],
+    ]);
+    // In the manager sMultisite's OnMakeDocUrl already answers with the domain; on the front end
+    // and without it makeUrl() gives a path.
+    AcfTestCore::$urls = [5 => '/about.html', 11 => '/toys.html', 12 => 'http://kids.example.org/toys/sale.html'];
+    $roots = static fn () => [0 => 'shop.example.com', 10 => 'kids.example.org'];
+    $urls = new \Elcreator\aCloudflare\Purge\UrlBuilder('https://shop.example.com/', $roots);
+
+    expect($urls->forDocument(11))->toBe('https://kids.example.org/toys.html')
+        ->and($urls->forDocument(5))->toBe('https://shop.example.com/about.html')
+        // The listener's scheme is `server_protocol` (http in a console): the site URL's wins.
+        ->and($urls->forDocument(12))->toBe('https://kids.example.org/toys/sale.html')
+        ->and($urls->siteHost(12))->toBe('kids.example.org')
+        ->and((new \Elcreator\aCloudflare\Purge\UrlBuilder('https://shop.example.com/', static fn () => null))->forDocument(11))->toBe('https://shop.example.com/toys.html');
 });
