@@ -54,7 +54,7 @@ class OriginCheck
     /** @var Closure(string): array{local: list<string>, dns: list<string>} */
     private Closure $addresses;
 
-    /** @var array{0: string, 1: string}|null host and the Cloudflare address every later fetch connects to */
+    /** @var array{0: string, 1: string, 2: int}|null host, the Cloudflare address every later fetch connects to, the site URL's port */
     private ?array $pinned = null;
 
     /**
@@ -345,7 +345,8 @@ class OriginCheck
             // This server sends the name to itself (e.g. a hosts entry nginx listens by) while DNS
             // points at Cloudflare: ask Cloudflare's address instead, as a visitor's browser does.
             if (isset($route['edge'])) {
-                $this->pinned = [ZoneMap::host($url), $route['edge']];
+                $port = (int) (parse_url($url, PHP_URL_PORT) ?: (str_starts_with(strtolower($url), 'http://') ? 80 : 443));
+                $this->pinned = [ZoneMap::host($url), $route['edge'], $port];
                 [$response, $error] = $this->get($url);
             }
         }
@@ -453,9 +454,11 @@ class OriginCheck
 
         $dns = array_values(array_filter((array) ($addresses['dns'] ?? []), 'is_string'));
         $edge = array_values(array_filter($dns, static fn (string $address): bool => EdgeEnvironment::inRanges($address, $ranges)));
-        $replace = ['host' => $host, 'ip' => $ip, 'dns' => implode(', ', $dns)];
+        // Any other answer lets some visitors past Cloudflare, even next to Cloudflare addresses.
+        $foreign = array_values(array_diff($dns, $edge));
+        $replace = ['host' => $host, 'ip' => $ip, 'dns' => implode(', ', $foreign === [] ? $dns : $foreign)];
 
-        if ($edge !== []) {
+        if ($edge !== [] && $foreign === []) {
             // IPv4 first: a pinned IPv6 address needs brackets and the server may have no IPv6 route.
             usort($edge, static fn (string $a, string $b): int => (int) str_contains($a, ':') <=> (int) str_contains($b, ':'));
 
@@ -528,9 +531,10 @@ class OriginCheck
         ];
 
         if ($this->pinned !== null && defined('CURLOPT_RESOLVE')) {
-            [$host, $ip] = $this->pinned;
+            [$host, $ip, $port] = $this->pinned;
             $ip = str_contains($ip, ':') ? '[' . $ip . ']' : $ip;
-            $options['curl'] = [CURLOPT_RESOLVE => [$host . ':443:' . $ip, $host . ':80:' . $ip]];
+            // cURL matches host and port: the site URL's port, and 80 for the plain-http check.
+            $options['curl'] = [CURLOPT_RESOLVE => array_map(static fn (int $p): string => $host . ':' . $p . ':' . $ip, array_values(array_unique([$port, 80])))];
         }
 
         if (is_callable($handler)) {

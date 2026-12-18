@@ -348,7 +348,7 @@ return [
     'origin_net_failed_origin_cert' => 'Fetching :url reached the origin at :ip, whose certificate is not publicly trusted (a Cloudflare Origin CA certificate is trusted by Cloudflare only), so the page could not be checked.',
     'origin_net_route_local' => 'This server resolves :host to :ip (a hosts entry or local DNS, e.g. the name nginx listens on), while DNS answers Cloudflare (:dns). The checks below connect to Cloudflare at :edge, as a visitor does.',
     'origin_net_route_direct' => 'This server resolves :host to :ip, which is not a Cloudflare address, and DNS gave no other answer: the checks below went to that address, not through Cloudflare. Make sure the DNS record is proxied (orange cloud).',
-    'origin_net_route_unproxied' => 'DNS answers :dns for :host, not Cloudflare addresses: visitors reach the origin directly, without the edge cache or protection. Turn on the proxy (orange cloud) for the record.',
+    'origin_net_route_unproxied' => 'DNS answers :dns for :host, which is not Cloudflare: visitors who get that address reach the origin directly, without the edge cache or protection. Turn on the proxy (orange cloud) for the record, or remove it.',
     'origin_net_proxied' => 'The home page answers through Cloudflare (HTTP :status, cache :cache).',
     'origin_net_not_proxied' => 'The home page answers (HTTP :status) without Cloudflare headers: is the DNS record proxied (orange cloud)?',
     'origin_net_cookie' => 'An anonymous request to the home page gets cookies (:names): such responses are not cached at the edge, or would be shared. Find what starts the session.',

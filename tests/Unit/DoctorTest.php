@@ -624,6 +624,18 @@ it('asks Cloudflare directly when this server resolves the site name to the orig
         ->and($sent[2]['curl'][CURLOPT_RESOLVE][1])->toBe('example.com:80:104.21.35.154');
 });
 
+it('pins the site URL port as well, since cURL matches host and port', function () {
+    config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com:8443/']);
+    $originCert = new \GuzzleHttp\Exception\RequestException('cURL error 60: SSL certificate problem', new \GuzzleHttp\Psr7\Request('GET', 'https://example.com:8443/'));
+    $edge = new \GuzzleHttp\Psr7\Response(200, ['cf-ray' => 'abc'], '<html></html>');
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, $edge, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+        static fn () => ['local' => ['10.0.0.5'], 'dns' => ['104.21.35.154']]);
+
+    $check->network();
+
+    expect($sent[1]['curl'][CURLOPT_RESOLVE])->toBe(['example.com:8443:104.21.35.154', 'example.com:80:104.21.35.154']);
+});
+
 it('names an unproxied record, and an origin certificate it cannot verify, without a raw failure', function () {
     config(['cms.settings.aCloudflare.purge.site_url' => 'https://example.com/']);
     $originCert = new \GuzzleHttp\Exception\RequestException('cURL error 60: SSL certificate problem', new \GuzzleHttp\Psr7\Request('GET', 'https://example.com/'));
@@ -638,6 +650,15 @@ it('names an unproxied record, and an origin certificate it cannot verify, witho
         ->and($items['fetch']['text'])->toContain('Origin CA')
         ->and($sent)->toHaveCount(2)
         ->and($sent[1])->not->toHaveKey('curl');
+
+    // A Cloudflare answer next to the origin's still lets visitors past the edge: no retry, no all-clear.
+    $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
+        static fn () => ['local' => ['10.0.0.5'], 'dns' => ['104.21.35.154', '203.0.113.5']]);
+    $items = collect($check->network()['items'])->keyBy('key');
+
+    expect($items['route']['status'])->toBe('bad')
+        ->and($items['route']['text'])->toContain('203.0.113.5')->not->toContain('104.21.35.154')
+        ->and($sent)->toHaveCount(2);
 
     // Through Cloudflare (or nowhere known): a failure stays a failure.
     $check = new OriginCheck(acfDoctorServer(), acfRouteHandler([$originCert, new \GuzzleHttp\Psr7\Response(301, ['Location' => 'https://example.com/'])], $sent), static fn () => true, false,
