@@ -573,6 +573,7 @@ it('renders the Security tab from local state with suggestions, IP rules, templa
         ->toContain('2026-12-11 12:00:00')
         ->toContain('data-acf-post="security/ip/lift"')
         ->toContain('data-acf-form="security/waf"')
+        ->toContain("placeholder=\"203.0.113.10\n198.51.100.0/24\n2001:db8::/32\"")
         ->toContain('data-acf-waf-zone="' . ACF_EZ1 . '"')
         ->toContain('data-acf-panic-zone="' . ACF_EZ1 . '"')
         ->toContain('data-acf-form="security/panic"')

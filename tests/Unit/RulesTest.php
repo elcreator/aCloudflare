@@ -709,7 +709,10 @@ it('shows the rule, its state and the exclusions on the Rules tab', function () 
         ->and($html)->toContain('http.cookie contains &quot;evo_session&quot;')
         ->and($html)->toContain('Differs from the preview')
         ->and($html)->toContain('data-acf-post="rules/apply"')
-        ->and($html)->toContain('>/cart</textarea>');
+        ->and($html)->toContain('>/cart</textarea>')
+        // Placeholders show one example per line.
+        ->and($html)->toContain("placeholder=\"/cart\n/checkout\n/account/*\"")
+        ->and($html)->toContain("placeholder=\"preview\nsearch\nfilter_*\"");
 });
 
 // ---------------------------------------------------------------- shape, overrides, one-click parts

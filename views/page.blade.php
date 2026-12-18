@@ -495,7 +495,7 @@
                 <div class="acf-grid">
                     @foreach (['paths', 'cookies', 'query_params'] as $kind)
                         <label>{{ $t('rules_' . $kind) }}
-                            <textarea name="{{ $kind }}" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $rules['user'][$kind]) }}</textarea>
+                            <textarea name="{{ $kind }}" spellcheck="false" placeholder="{{ $t('rules_' . $kind . '_placeholder') }}" @disabled(!$manage)>{{ implode("\n", $rules['user'][$kind]) }}</textarea>
                         </label>
                     @endforeach
                 </div>
@@ -825,8 +825,8 @@
                 <label><input type="checkbox" name="allowlist" value="1" @checked($waf['settings']['allowlist']['enabled']) @disabled(!$manage)> {{ $t('waf_allowlist') }}</label>
                 <div class="acf-muted">{{ $t('waf_allowlist_hint') }}</div>
                 <div class="acf-grid">
-                    <label>{{ $t('waf_ips') }}<textarea name="ips" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['ips']) }}</textarea></label>
-                    <label>{{ $t('waf_countries') }}<textarea name="countries" spellcheck="false" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['countries']) }}</textarea></label>
+                    <label>{{ $t('waf_ips') }}<textarea name="ips" spellcheck="false" placeholder="{{ $t('waf_ips_placeholder') }}" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['ips']) }}</textarea></label>
+                    <label>{{ $t('waf_countries') }}<textarea name="countries" spellcheck="false" placeholder="{{ $t('waf_countries_placeholder') }}" @disabled(!$manage)>{{ implode("\n", $waf['settings']['allowlist']['countries']) }}</textarea></label>
                 </div>
                 <label><input type="checkbox" name="probes" value="1" @checked($waf['settings']['probes']['enabled']) @disabled(!$manage)> {{ $t('waf_probes', ['paths' => implode(', ', $waf['probes'])]) }}</label><br>
                 <label><input type="checkbox" name="login_rate" value="1" @checked($waf['settings']['login_rate']['enabled']) @disabled(!$manage)> {{ $t('waf_login_rate', $waf['login_rate']) }}</label>
