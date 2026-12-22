@@ -2,6 +2,7 @@
 
 namespace Elcreator\aCloudflare\Mcp\Tools;
 
+use Elcreator\aCloudflare\Manager\Actions;
 use Elcreator\aCloudflare\Mcp\CloudflareTool;
 use Elcreator\aCloudflare\Mcp\Operations;
 use EvolutionCMS\eMCP\Contracts\WritesSite;
@@ -13,6 +14,8 @@ use Laravel\Mcp\Server\Attributes\Name;
 #[Description('Remove pages from Cloudflare\'s edge cache now, so visitors get the current version: give `urls` (absolute URLs, or paths such as "/news/" on the site or on `host`) or a `document` id (its URL is purged). Saving a document already purges it and its parents automatically; use this when a page still shows old content. Does not purge the whole zone. Returns one result per zone with status done/failed/queued.')]
 class PurgeTool extends CloudflareTool implements WritesSite
 {
+    protected const PERMISSION = Actions::MANAGE;
+
     protected function run(array $args): array
     {
         return Operations::purge($args);

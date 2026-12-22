@@ -160,3 +160,4 @@ jobs:
       server_handle: content
       expected_tools: >-
         cloudflare.status cloudflare.purge cloudflare.rules.sync
+        cloudflare.under_attack

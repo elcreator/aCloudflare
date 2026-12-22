@@ -7,7 +7,7 @@ All soft: detected with `class_exists` / table checks, never required.
 - **sMultisite**: one zone per site, purge URLs built per domain.
 - **sTask**: runs the package's jobs instead of the CMS task worker (`queue.driver`).
 - **eMCP**: tools `cloudflare.status`, `cloudflare.purge`, `cloudflare.rules.sync` and, when eMCP has destructive
-  tools, `cloudflare.under_attack`. The agent skill is [`skills/acloudflare/SKILL.md`](../skills/acloudflare/SKILL.md).
+  tools, `cloudflare.under_attack`. A manager sees only the tools their permissions allow. The agent skill is [`skills/acloudflare/SKILL.md`](../skills/acloudflare/SKILL.md).
 - **sCommerce**: product/category saves purge their pages, the categories by prefix with every facet and page
   ([purge-and-cache.md](purge-and-cache.md#products-facets-and-pages)); checkout can require Turnstile.
 - **sSeo**: redirects go to the edge; a changed URL purges the old one.

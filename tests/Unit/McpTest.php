@@ -167,6 +167,31 @@ it('marks cloudflare.purge and cloudflare.rules.sync as writing the site', funct
         ->and($rules)->toMatch('/class RulesSyncTool extends CloudflareTool implements WritesSite/');
 });
 
+it('asks eMCP for the permission each tool needs and hints only the status as read-only', function () {
+    $root = dirname(__DIR__, 2) . '/src/Mcp';
+    $permissions = [
+        'StatusTool' => null, // the base: acloudflare
+        'PurgeTool' => 'Actions::MANAGE',
+        'UnderAttackTool' => 'Actions::MANAGE',
+        'RulesSyncTool' => '[Actions::VIEW, Actions::MANAGE]',
+    ];
+
+    expect((string) file_get_contents($root . '/CloudflareTool.php'))
+        ->toContain('use EvolutionCMS\eMCP\Contracts\RequiresPermission;')
+        ->toContain('extends Tool implements RequiresPermission')
+        ->toContain('const PERMISSION = Actions::VIEW;');
+
+    foreach (glob($root . '/Tools/*.php') ?: [] as $file) {
+        $class = basename($file, '.php');
+        $code = (string) file_get_contents($file);
+        expect($permissions)->toHaveKey($class);
+
+        preg_match('/const PERMISSION = (.+);/', $code, $m);
+        expect($m[1] ?? null)->toBe($permissions[$class], $class)
+            ->and(str_contains($code, "\n#[IsReadOnly]\n") && str_contains($code, 'use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;'))->toBe($class === 'StatusTool', $class);
+    }
+});
+
 it('is registered from boot()', function () {
     $source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/aCloudflareServiceProvider.php');
 
