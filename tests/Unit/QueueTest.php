@@ -106,3 +106,21 @@ it('reports both queues and the active driver', function () {
 it('never registers the sTask worker without sTask', function () {
     expect(STaskQueue::ensureRegistered())->toBeFalse();
 });
+
+it('finishes an sTask task whose job returns an array result', function () {
+    $process = proc_open(
+        [PHP_BINARY, dirname(__DIR__) . '/fixtures/stask-worker.php'],
+        [1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+        $pipes,
+        null,
+        ['EVO_CORE_PATH_TEST' => ACLOUDFLARE_EVO_CORE] + getenv(),
+    );
+    $output = stream_get_contents($pipes[1]);
+
+    expect(proc_close($process))->toBe(0, $output)
+        ->and(json_decode($output, true))->toBe([
+            'finished' => [[null, '1/1 purge(s) sent']],
+            'progress' => [['status' => 'running', 'progress' => 50, 'message' => 'Halfway']],
+            'updates' => [['status' => 50]],
+        ]);
+});

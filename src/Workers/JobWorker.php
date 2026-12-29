@@ -60,6 +60,7 @@ class JobWorker extends \Seiger\sTask\Workers\BaseWorker
             $this->pushProgress($task, ['status' => 'running', 'progress' => $progress, 'message' => $message]);
         });
 
-        $this->markFinished($task, $outcome['result'] ?? null, (string) ($outcome['message'] ?? 'Done'));
+        // sTask's result is the path of a file to download, never job data; the message carries the summary.
+        $this->markFinished($task, null, (string) ($outcome['message'] ?? 'Done'));
     }
 }
