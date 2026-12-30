@@ -44,6 +44,10 @@ Do NOT use for DNS records, Workers, certificates, the API token or the zone map
   enabled in **Tools → MCP settings** and the `mcp:write` scope.
 - `cloudflare.under_attack` also needs destructive tools and `mcp:destructive`. It is
   hidden while destructive tools are off.
+- When only `evo.tools.*` are listed, the connection is compact (`/mcp/compact`): the tools
+  named here are operations. `evo.tools.search` with `{"package": "acloudflare", "detail": "names"}` lists
+  them, with `{"names": ["<operation>"]}` it gives the schema; call each through the `gateway` it
+  names, with the arguments shown here.
 
 ## Instructions
 
