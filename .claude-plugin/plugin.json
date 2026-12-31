@@ -1,7 +1,7 @@
 {
   "name": "acloudflare",
   "displayName": "aCloudflare for Evolution CMS",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Check the Cloudflare connection of an Evolution CMS site through eMCP, purge stale pages from the edge cache, preview and apply the HTML cache rule, and switch Under Attack mode.",
   "author": {
     "name": "Artur Kyryliuk",
